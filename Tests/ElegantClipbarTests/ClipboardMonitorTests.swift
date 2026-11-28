@@ -311,7 +311,8 @@ struct ClipboardMonitorTests {
             NSPasteboard.PasteboardType.string.rawValue: Data("copy only".utf8)
         ])], plainText: "copy only", kind: .text)
         var didWrite = false
-        let outcome = await PasteService(pasteboard: board).paste(payload, to: nil) { didWrite = true }
+        let trusted = AccessibilityAccess(isTrusted: { true }, requestTrust: {})
+        let outcome = await PasteService(pasteboard: board, accessibility: trusted).paste(payload, to: nil) { didWrite = true }
         guard case .copiedOnly = outcome else {
             Issue.record("Pasting without a target must only copy")
             return

@@ -10,7 +10,7 @@ final class AppState: ObservableObject {
     let preferences: Preferences
     let directory: URL
     let isDemo: Bool
-    let pasteService = PasteService()
+    let pasteService: PasteService
     private let io = DispatchQueue(label: "app.elegantclipbar.storage", qos: .userInitiated)
     private var store: ClipboardStore?
     private var subscriptions = Set<AnyCancellable>()
@@ -24,6 +24,10 @@ final class AppState: ObservableObject {
         return cache
     }()
     private var unrenderableThumbnails = Set<UUID>()
+    private var promptedForAccessibility = false
+    private var accessibilityGrantWatch: Task<Void, Never>?
+    private static let accessibilityGrantCheckInterval = Duration.seconds(1)
+    private static let accessibilityGrantCheckLimit = 300
 
     @Published var page: Page = .history
     @Published var records: [ClipboardRecord] = []
@@ -55,10 +59,11 @@ final class AppState: ObservableObject {
         self?.capture(payload, source: source)
     }
 
-    init(directory: URL, isDemo: Bool, preferences: Preferences) {
+    init(directory: URL, isDemo: Bool, preferences: Preferences, pasteService: PasteService? = nil) {
         self.directory = directory
         self.isDemo = isDemo
         self.preferences = preferences
+        self.pasteService = pasteService ?? PasteService()
         do { store = try ClipboardStore(directory: directory) }
         catch { report(error.localizedDescription, isError: true) }
         preferences.$excludedApps.sink { [weak self] apps in
@@ -77,6 +82,7 @@ final class AppState: ObservableObject {
     func stop() {
         monitor.stop()
         cleanupTimer?.invalidate()
+        accessibilityGrantWatch?.cancel()
     }
 
     var selectedRecord: ClipboardRecord? { records.first { $0.id == selectedID } }
@@ -246,8 +252,18 @@ final class AppState: ObservableObject {
                         self.status = nil
                         self.goBack()
                         SoundService.paste(isEnabled: self.preferences.pasteSound)
+                    case .needsAccessibility:
+                        self.needsAccessibility = true
+                        if self.promptedForAccessibility {
+                            self.report(L10n.text("已复制。开启辅助功能权限后，可以自动粘贴。", "Copied. Enable Accessibility permission for automatic pasting."))
+                        } else {
+                            self.promptForAccessibility()
+                            self.report(L10n.text("已复制。授权辅助功能后即可自动粘贴；若设置中已开启仍无效，请移除后重新添加。",
+                                                  "Copied. Grant Accessibility to paste automatically. If it is already on in Settings, remove and re-add ElegantClipbar."))
+                        }
+                        self.restorePanel?()
                     case .copiedOnly(let reason):
-                        self.needsAccessibility = !self.pasteService.hasAccessibilityPermission
+                        self.needsAccessibility = false
                         self.report(reason)
                         self.restorePanel?()
                     case .failure(let reason):
@@ -260,9 +276,25 @@ final class AppState: ObservableObject {
     }
 
     func requestAccessibility() {
-        _ = pasteService.requestAccessibilityPermission()
+        promptForAccessibility()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func promptForAccessibility() {
+        promptedForAccessibility = true
+        pasteService.requestAccessibilityPermission()
+        accessibilityGrantWatch?.cancel()
+        accessibilityGrantWatch = Task { [weak self] in
+            for _ in 0..<Self.accessibilityGrantCheckLimit {
+                do { try await Task.sleep(for: Self.accessibilityGrantCheckInterval) } catch { return }
+                guard let self else { return }
+                guard self.pasteService.hasAccessibilityPermission else { continue }
+                self.needsAccessibility = false
+                self.report(L10n.text("辅助功能已开启，点击记录即可自动粘贴。", "Accessibility enabled. Click an item to paste it."))
+                return
+            }
         }
     }
 

@@ -3,25 +3,38 @@ import ApplicationServices
 
 enum PasteOutcome: Equatable {
     case pasted
+    case needsAccessibility
     case copiedOnly(String)
     case failure(String)
+}
+
+struct AccessibilityAccess {
+    var isTrusted: @MainActor () -> Bool
+    var requestTrust: @MainActor () -> Void
+
+    static var system: AccessibilityAccess {
+        AccessibilityAccess(isTrusted: { AXIsProcessTrusted() }, requestTrust: {
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        })
+    }
 }
 
 @MainActor
 final class PasteService {
     private let pasteboard: NSPasteboard
+    private let accessibility: AccessibilityAccess
     private var isPasting = false
 
-    var hasAccessibilityPermission: Bool { AXIsProcessTrusted() }
+    var hasAccessibilityPermission: Bool { accessibility.isTrusted() }
 
-    init(pasteboard: NSPasteboard = .general) {
+    init(pasteboard: NSPasteboard = .general, accessibility: AccessibilityAccess = .system) {
         self.pasteboard = pasteboard
+        self.accessibility = accessibility
     }
 
-    @discardableResult
-    func requestAccessibilityPermission() -> Bool {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        return AXIsProcessTrustedWithOptions(options)
+    func requestAccessibilityPermission() {
+        accessibility.requestTrust()
     }
 
     func write(_ payload: ClipboardPayload, plainTextOnly: Bool = false) throws {
@@ -65,9 +78,7 @@ final class PasteService {
         catch { return .failure(error.localizedDescription) }
         didWrite?()
         let expectedChangeCount = pasteboard.changeCount
-        guard hasAccessibilityPermission else {
-            return .copiedOnly(L10n.text("已复制。开启辅助功能权限后，可以自动粘贴。", "Copied. Enable Accessibility permission for automatic pasting."))
-        }
+        guard hasAccessibilityPermission else { return .needsAccessibility }
         guard let target, !target.isTerminated, target.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
             return .copiedOnly(L10n.text("已复制。请切换到目标应用后按 ⌘V。", "Copied. Switch to the destination app and press ⌘V."))
         }

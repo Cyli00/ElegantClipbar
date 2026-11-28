@@ -14,7 +14,7 @@ Product scope: [migration decision](docs/adr/0001-native-macos.md). Visual rules
 
 - Click or Return pastes into the app that was frontmost before the panel opened; Option+Return pastes plain text.
 - ⌘V is posted only to that app's process, only while it is frontmost with no modifier keys held, for up to 1.5 s. If another app changes the clipboard first, auto-paste is cancelled.
-- Without Accessibility permission the record is still copied and the panel offers to enable paste. Permission prompts follow a user action only.
+- Without Accessibility permission the record is still copied. The first such paste in each launch opens the system permission prompt; later ones show the in-panel button instead. After any request the app checks for the grant every second for up to 5 minutes and confirms it in the panel.
 
 ## Data changes
 
