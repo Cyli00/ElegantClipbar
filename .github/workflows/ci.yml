@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   native:
-    name: Swift tests and universal app
+    name: Swift tests and universal release packages
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -26,8 +26,8 @@ jobs:
       - name: Swift Testing
         run: make test
 
-      - name: Build Apple Silicon and Intel app
-        run: make universal
+      - name: Build universal DMG and portable ZIP
+        run: make release
 
       - name: Verify app bundle
         run: |

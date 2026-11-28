@@ -21,6 +21,15 @@
 
 Swift 版从空历史开始，备份仅适用于新的原生数据格式。翻译、WebDAV 同步、自定义主题、分组、独立收藏和工具栏定制不在本次原生版本范围内。仓库已迁移为原生工程，旧版实现可从 Git 历史查阅。
 
+## 安装与 portable
+
+Release 提供两种通用包，均支持 Apple Silicon 和 Intel：
+
+- **DMG**：打开后，将 `ElegantClipbar.app` 拖入 `Applications`。
+- **Portable ZIP**：解压后直接运行 `ElegantClipbar.app`，无需拖入应用程序目录。
+
+两种方式的历史数据均保存在 `~/Library/Application Support/ElegantClipbar`；portable 指免安装运行，不会将历史数据存入解压目录。每个包附带 SHA-256 校验文件。当前构建使用 ad-hoc 签名，尚未经过 Apple 公证。
+
 ## 构建与运行
 
 需要 macOS 和 Swift 6.0 或更新版本的 Xcode 工具链。应用最低运行版本为 macOS 13。
@@ -30,6 +39,7 @@ make check       # 编译检查
 make test        # 运行 Swift 测试
 make build       # 为当前 Mac 构建 release 应用
 make universal   # 构建 Apple Silicon + Intel 通用应用
+make release     # 生成通用 DMG、portable ZIP 和校验文件
 make run         # 构建并打开 debug 应用
 ```
 
@@ -41,6 +51,7 @@ make run         # 构建并打开 debug 应用
 | --- | --- |
 | `make build` / `make run` | `build/ElegantClipbar.app` |
 | `make universal` | `build/universal/ElegantClipbar.app` |
+| `make release` | `build/release/*.dmg`, `*-portable.zip`, `*.sha256` |
 
 构建脚本使用临时签名（ad-hoc），适合本地运行。分发给其他 Mac 前还需要开发者签名和公证。重复打包会把旧 `.app` 移到系统临时目录，并输出可恢复的路径。
 
@@ -50,7 +61,7 @@ make run         # 构建并打开 debug 应用
 APP_VERSION=0.1.0 BUILD_NUMBER=1 ./scripts/package-app.sh --universal
 ```
 
-GitHub Actions 的 CI 执行编译、测试和双架构打包。推送与 `Resources/Info.plist` 版本一致的 `v*` 标签（例如 `v0.1.0`）会自动运行 `Build macOS release`：测试、双架构打包、验证签名，再创建 GitHub Release，附上通用 `.app` 的 ZIP 和 SHA-256 校验文件。也可对已有版本标签手动运行工作流。
+GitHub Actions 的 CI 执行编译、测试和双架构打包。推送与 `Resources/Info.plist` 版本一致的 `v*` 标签（例如 `v0.1.0`）会自动运行 `Build macOS release`：测试、双架构打包、验证签名，再创建 GitHub Release，附上通用 DMG 安装包、portable ZIP 和各自的 SHA-256 校验文件。也可对已有版本标签手动运行工作流。
 
 ## 项目结构
 
@@ -59,5 +70,6 @@ GitHub Actions 的 CI 执行编译、测试和双架构打包。推送与 `Resou
 - `Tests/ElegantClipbarTests/`：原生数据与行为测试。
 - `Resources/Info.plist`：应用身份和 macOS 最低版本。
 - `scripts/package-app.sh`：编译、组装并签名 `.app`。
+- `scripts/package-release.sh`：生成 DMG、portable ZIP 和校验文件。
 
 [MIT License](LICENSE)

@@ -21,6 +21,15 @@ Settings include launch at login, source app information, app exclusions, local 
 
 The Swift version starts with empty history and supports backups in its new native format only. Translation, WebDAV sync, custom themes, groups, separate favorites, and toolbar customization are outside this native version's scope. The repository now contains the native project; the previous implementation remains available in Git history.
 
+## Installation and portable use
+
+Releases provide two universal packages for Apple Silicon and Intel:
+
+- **DMG**: Open it and drag `ElegantClipbar.app` into `Applications`.
+- **Portable ZIP**: Extract it and run `ElegantClipbar.app` directly, without moving it into Applications.
+
+Both formats store history in `~/Library/Application Support/ElegantClipbar`. Portable means running without installation; history is not stored beside the extracted app. Each package includes a SHA-256 checksum. Current builds are ad-hoc signed and have not been notarized by Apple.
+
 ## Build and run
 
 Requires macOS and an Xcode toolchain with Swift 6.0 or later. The resulting app runs on macOS 13 or later.
@@ -30,6 +39,7 @@ make check       # Compile the native app
 make test        # Run Swift tests
 make build       # Package a release app for this Mac
 make universal   # Package Apple Silicon + Intel
+make release     # Package universal DMG, portable ZIP, and checksums
 make run         # Package and open a debug app
 ```
 
@@ -41,6 +51,7 @@ Build outputs:
 | --- | --- |
 | `make build` / `make run` | `build/ElegantClipbar.app` |
 | `make universal` | `build/universal/ElegantClipbar.app` |
+| `make release` | `build/release/*.dmg`, `*-portable.zip`, `*.sha256` |
 
 The packaging script applies an ad-hoc signature for local use. Distribution to other Macs still requires developer signing and notarization. On repeated builds, the previous `.app` is moved to a system temporary directory, and its recovery path is printed.
 
@@ -50,7 +61,7 @@ The default version is `0.1.0`; override it when packaging:
 APP_VERSION=0.1.0 BUILD_NUMBER=1 ./scripts/package-app.sh --universal
 ```
 
-GitHub Actions CI compiles, tests, and packages both architectures. Pushing a `v*` tag matching the version in `Resources/Info.plist` (for example, `v0.1.0`) triggers `Build macOS release`: tests, universal packaging, signature verification, and a GitHub Release with the app ZIP and SHA-256 checksum. The workflow can also be manually run against an existing version tag.
+GitHub Actions CI compiles, tests, and packages both architectures. Pushing a `v*` tag matching the version in `Resources/Info.plist` (for example, `v0.1.0`) triggers `Build macOS release`: tests, universal packaging, signature verification, and a GitHub Release with a universal DMG installer, portable ZIP, and their SHA-256 checksums. The workflow can also be manually run against an existing version tag.
 
 ## Source layout
 
@@ -59,5 +70,6 @@ GitHub Actions CI compiles, tests, and packages both architectures. Pushing a `v
 - `Tests/ElegantClipbarTests/`: Native data and behavior tests.
 - `Resources/Info.plist`: App identity and minimum macOS version.
 - `scripts/package-app.sh`: Compile, assemble, and sign the `.app`.
+- `scripts/package-release.sh`: Create the DMG, portable ZIP, and checksums.
 
 [MIT License](LICENSE)

@@ -45,11 +45,11 @@ jobs:
       - name: Swift Testing
         run: make test
 
-      - name: Package Apple Silicon and Intel app
+      - name: Package universal DMG and portable ZIP
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
           BUILD_NUMBER: ${{ github.run_number }}
-        run: make universal
+        run: make release
 
       - name: Verify app bundle
         run: |
@@ -60,22 +60,14 @@ jobs:
           test -s build/universal/ElegantClipbar.app/Contents/Resources/BrandIcon.png
           test -s build/universal/ElegantClipbar.app/Contents/Resources/StatusIconTemplate.png
 
-      - name: Archive app and checksum
-        env:
-          APP_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          archive="ElegantClipbar-${APP_VERSION}-macOS-universal.zip"
-          ditto -c -k --sequesterRsrc --keepParent build/universal/ElegantClipbar.app "build/$archive"
-          cd build
-          shasum -a 256 "$archive" > "$archive.sha256"
-
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ElegantClipbar-${{ steps.version.outputs.version }}-macOS-universal
           path: |
-            build/ElegantClipbar-*.zip
-            build/ElegantClipbar-*.zip.sha256
+            build/release/ElegantClipbar-*.dmg
+            build/release/ElegantClipbar-*.zip
+            build/release/ElegantClipbar-*.sha256
           if-no-files-found: error
 
   release:
@@ -104,4 +96,4 @@ jobs:
           gh release create "$RELEASE_TAG" release-assets/* \
             --verify-tag --title "ElegantClipbar $RELEASE_TAG" \
             --generate-notes --latest \
-            --notes 'Native macOS clipboard app for macOS 13 or later, supporting Apple Silicon and Intel. This build is ad-hoc signed and is not notarized. Native history starts empty; legacy Windows backups are unsupported.'
+            --notes 'Native macOS clipboard app for macOS 13 or later, supporting Apple Silicon and Intel. Install using the DMG by dragging ElegantClipbar into Applications, or extract the portable ZIP and run the app directly. Both formats store history in Application Support. This build is ad-hoc signed and is not notarized. Native history starts empty; legacy Windows backups are unsupported.'
