@@ -26,7 +26,6 @@ unzip -tq "$STAGING_DIRECTORY/artifacts/$NAME-portable.zip"
   LC_ALL=C shasum -a 256 "$NAME-portable.zip" > "$NAME-portable.zip.sha256"
 )
 
-# Preserve the previous release as one recoverable directory before replacing it.
 OUTPUT_DIRECTORY="$ROOT/build/release"
 if [[ -e "$OUTPUT_DIRECTORY" ]]; then
   PREVIOUS_DIRECTORY="$(mktemp -d "${TMPDIR:-/tmp}/ElegantClipbar-release-previous.XXXXXX")"

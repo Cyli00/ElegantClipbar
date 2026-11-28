@@ -22,7 +22,6 @@ enum ClipboardStoreError: LocalizedError {
     }
 }
 
-// All public operations serialize database and encoder access through the same lock.
 final class ClipboardStore: @unchecked Sendable {
     private var database: OpaquePointer?
     private let databaseURL: URL
@@ -206,7 +205,6 @@ final class ClipboardStore: @unchecked Sendable {
                 } while status == SQLITE_OK || ((status == SQLITE_BUSY || status == SQLITE_LOCKED) && retries < 500)
                 let finished = sqlite3_backup_finish(backup)
                 guard status == SQLITE_DONE, finished == SQLITE_OK else { throw databaseError(destination) }
-                // A backup is a standalone file, even while the active history uses WAL journaling.
                 try execute("PRAGMA journal_mode = DELETE", on: destination)
             } catch {
                 sqlite3_close_v2(destination)
@@ -236,8 +234,6 @@ final class ClipboardStore: @unchecked Sendable {
             try execute("BEGIN", on: imported)
             defer { try? execute("ROLLBACK", on: imported) }
             try validateBackupDatabase(imported)
-
-            // Decode one payload at a time. Any later invalid row rolls back earlier merges.
             return try transaction {
                 try statement("SELECT \(Self.metadataColumns), payload, fingerprint, plain_text, search_text FROM records ORDER BY created_at ASC, id ASC", on: imported) { statement in
                     var inserted = 0
@@ -443,20 +439,19 @@ final class ClipboardStore: @unchecked Sendable {
 
     private func fingerprint(for payload: ClipboardPayload) -> String {
         var hash = SHA256()
-        func append(_ data: Data) {
+        func appendLengthPrefixed(_ data: Data) {
             var length = UInt64(data.count).bigEndian
             withUnsafeBytes(of: &length) { hash.update(data: Data($0)) }
             hash.update(data: data)
         }
-        // Explicit lengths distinguish item boundaries and binary values regardless of dictionary order.
         var itemCount = UInt64(payload.items.count).bigEndian
         withUnsafeBytes(of: &itemCount) { hash.update(data: Data($0)) }
         for item in payload.items {
             var typeCount = UInt64(item.representations.count).bigEndian
             withUnsafeBytes(of: &typeCount) { hash.update(data: Data($0)) }
             for type in item.representations.keys.sorted() {
-                append(Data(type.utf8))
-                append(item.representations[type]!)
+                appendLengthPrefixed(Data(type.utf8))
+                appendLengthPrefixed(item.representations[type]!)
             }
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()

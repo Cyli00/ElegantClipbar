@@ -48,44 +48,51 @@ enum BrandIcon {
                 return result
             }
 
-            // The largest enclosed transparent area is the front sheet; leave the clip and fold open.
-            var visited = [Bool](repeating: false, count: count)
-            var paper: [Int] = []
-            for seed in 0..<count where transparent[seed] && !visited[seed] {
-                var region = [seed]
+            func largestEnclosedTransparentRegion() -> [Int] {
+                var visited = [Bool](repeating: false, count: count)
+                var largest: [Int] = []
+                for seed in 0..<count where transparent[seed] && !visited[seed] {
+                    var region = [seed]
+                    var cursor = 0
+                    var touchesEdge = false
+                    visited[seed] = true
+                    while cursor < region.count {
+                        let index = region[cursor]
+                        cursor += 1
+                        let adjacent = neighbors(of: index)
+                        if adjacent.count < 4 { touchesEdge = true }
+                        for next in adjacent where transparent[next] && !visited[next] {
+                            visited[next] = true
+                            region.append(next)
+                        }
+                    }
+                    if !touchesEdge && region.count > largest.count { largest = region }
+                }
+                return largest
+            }
+
+            func reachableFromEdges(avoiding barrier: [Bool]) -> [Bool] {
+                var reached = [Bool](repeating: false, count: count)
+                var queue = (0..<count).filter { $0 < width || $0 >= count - width || $0 % width == 0 || $0 % width == width - 1 }
+                for index in queue { reached[index] = true }
                 var cursor = 0
-                var touchesEdge = false
-                visited[seed] = true
-                while cursor < region.count {
-                    let index = region[cursor]
+                while cursor < queue.count {
+                    let index = queue[cursor]
                     cursor += 1
-                    let adjacent = neighbors(of: index)
-                    if adjacent.count < 4 { touchesEdge = true }
-                    for next in adjacent where transparent[next] && !visited[next] {
-                        visited[next] = true
-                        region.append(next)
+                    for next in neighbors(of: index) where !barrier[next] && !reached[next] {
+                        reached[next] = true
+                        queue.append(next)
                     }
                 }
-                if !touchesEdge && region.count > paper.count { paper = region }
+                return reached
             }
-            guard !paper.isEmpty else { return nil }
-            var isPaper = [Bool](repeating: false, count: count)
-            for index in paper { isPaper[index] = true }
 
-            // Flood around the sheet to identify its isolated facial strokes, then invert those too.
-            var outside = [Bool](repeating: false, count: count)
-            var queue = (0..<count).filter { $0 < width || $0 >= count - width || $0 % width == 0 || $0 % width == width - 1 }
-            for index in queue { outside[index] = true }
-            var cursor = 0
-            while cursor < queue.count {
-                let index = queue[cursor]
-                cursor += 1
-                for next in neighbors(of: index) where !isPaper[next] && !outside[next] {
-                    outside[next] = true
-                    queue.append(next)
-                }
-            }
-            for index in 0..<count where !outside[index] {
+            let frontSheet = largestEnclosedTransparentRegion()
+            guard !frontSheet.isEmpty else { return nil }
+            var isFrontSheet = [Bool](repeating: false, count: count)
+            for index in frontSheet { isFrontSheet[index] = true }
+            let outsideFrontSheet = reachableFromEdges(avoiding: isFrontSheet)
+            for index in 0..<count where !outsideFrontSheet[index] {
                 bytes[index * 4] = 0
                 bytes[index * 4 + 1] = 0
                 bytes[index * 4 + 2] = 0

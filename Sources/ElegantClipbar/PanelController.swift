@@ -105,7 +105,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func hide(returnFocus: Bool = false, preservePreview: Bool = false) {
         guard panel.isVisible, !isPresentingDialog, !isHidingPanel else { return }
-        // orderOut also resigns key status; do not dismiss twice or lose a pending paste's preview.
+        // orderOut re-enters hide() through windowDidResignKey.
         isHidingPanel = true
         defer { isHidingPanel = false }
         if state.isRecordingShortcut { state.cancelShortcutRecording() }

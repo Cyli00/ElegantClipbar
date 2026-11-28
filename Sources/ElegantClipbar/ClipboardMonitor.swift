@@ -46,7 +46,7 @@ final class ClipboardMonitor {
         ) { [weak self] notification in
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             let source = ClipboardSource(name: app.localizedName ?? "", bundleIdentifier: app.bundleIdentifier)
-            MainActor.assumeIsolated { self?.poll(sourceOverride: source) }
+            MainActor.assumeIsolated { self?.poll(departingSource: source) }
         }
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
@@ -73,16 +73,15 @@ final class ClipboardMonitor {
     }
 
     func poll() {
-        poll(sourceOverride: nil)
+        poll(departingSource: nil)
     }
 
-    func poll(sourceOverride: ClipboardSource?) {
+    func poll(departingSource: ClipboardSource?) {
         let changeCount = pasteboard.changeCount
         guard changeCount != lastChangeCount else { return }
         lastChangeCount = changeCount
         guard !isPaused else { return }
-        // A pending copy belongs to the departing app even after frontmostApplication has changed.
-        let source = sourceOverride ?? sourceProvider()
+        let source = departingSource ?? sourceProvider()
         if let identifier = source?.bundleIdentifier, excludedBundleIdentifiers.contains(identifier) { return }
         guard let rawItems = pasteboard.pasteboardItems, !rawItems.isEmpty else { return }
         let allTypes = Set((pasteboard.types ?? []) + rawItems.flatMap(\.types))
@@ -105,7 +104,7 @@ final class ClipboardMonitor {
             items.append(ClipboardPayloadItem(representations: representations))
             if let text = Self.searchableText(representations), !text.isEmpty { searchText.append(text) }
         }
-        // A lazy pasteboard provider may replace its contents while fulfilling a representation.
+        // Lazy pasteboard providers can replace the contents while supplying data.
         guard !items.isEmpty, byteCount > 0, pasteboard.changeCount == changeCount else { return }
         let kind: ClipboardKind
         if capturedTypes.contains(.fileURL) { kind = .file }
@@ -140,8 +139,7 @@ final class ClipboardMonitor {
            let text = NSAttributedString(rtf: data, documentAttributes: nil)?.string, !text.isEmpty { return text }
         if let data = representations[NSPasteboard.PasteboardType.html.rawValue],
            let html = String(data: data, encoding: .utf8) {
-            // AppKit's HTML importer can load external resources and block the main run loop.
-            // Search indexing only needs text; the original HTML stays untouched for pasting.
+            // NSAttributedString(html:) can fetch remote resources and block the main thread.
             return html
                 .replacingOccurrences(of: "(?is)<(script|style)\\b[^>]*>.*?</\\1\\s*>", with: " ", options: .regularExpression)
                 .replacingOccurrences(of: "(?i)<(?:br\\s*/?|/p|/div|/li|/tr|/h[1-6])\\s*>", with: "\n", options: .regularExpression)

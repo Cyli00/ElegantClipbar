@@ -130,7 +130,6 @@ private struct NativeTextPreview: NSViewRepresentable {
         if let rtf, let attributed = NSAttributedString(rtf: rtf, documentAttributes: nil) {
             text.textStorage?.setAttributedString(attributed)
         } else {
-            // HTML is shown as extracted text; previewing must not load remote resources.
             text.textStorage?.setAttributedString(NSAttributedString(string: payload.plainText, attributes: [
                 .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor
             ]))

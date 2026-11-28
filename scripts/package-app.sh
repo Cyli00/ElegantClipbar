@@ -98,7 +98,6 @@ fi
 codesign --force --sign - "$STAGED_APP"
 codesign --verify --strict "$STAGED_APP"
 
-# Keep the old bundle recoverable until the newly signed bundle is in place.
 if [[ -e "$APP_PATH" ]]; then
   PREVIOUS_DIRECTORY="$(mktemp -d "${TMPDIR:-/tmp}/ElegantClipbar-previous.XXXXXX")"
   PREVIOUS_APP="$PREVIOUS_DIRECTORY/ElegantClipbar.app"

@@ -190,7 +190,7 @@ struct ClipboardMonitorTests {
                     capturedSource = source
                 }
                 put([[.string: Data("copied before switching".utf8)]], on: board)
-                monitor.poll(sourceOverride: departed)
+                monitor.poll(departingSource: departed)
                 let captured = try #require(capturedSource)
                 #expect(captured == departed)
             }
@@ -207,7 +207,7 @@ struct ClipboardMonitorTests {
                 let monitor = ClipboardMonitor(pasteboard: board, sourceProvider: { current }) { _, _ in captured += 1 }
                 monitor.excludedBundleIdentifiers = ["test.excluded"]
                 put([[.string: Data("excluded copy".utf8)]], on: board)
-                monitor.poll(sourceOverride: excluded)
+                monitor.poll(departingSource: excluded)
                 monitor.poll()
                 #expect(captured == 0)
                 put([[.string: Data("current app copy".utf8)]], on: board)

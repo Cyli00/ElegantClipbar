@@ -93,7 +93,6 @@ final class PasteService {
                 }
                 down.flags = .maskCommand
                 up.flags = .maskCommand
-                // Targeted events and the foreground check prevent a focus race from pasting elsewhere.
                 down.postToPid(target.processIdentifier)
                 up.postToPid(target.processIdentifier)
                 return .pasted
