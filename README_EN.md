@@ -9,6 +9,7 @@ Built with Swift, SwiftUI, and a small amount of AppKit. Data stays on your Mac.
 ## Everyday use
 
 - Press **⌥⌘V (Option + Command + V)** or click the menu bar icon to open clipboard history.
+- Use Pause/Resume in the panel to control capture. The menu bar icon is filled while capturing and outlined while paused; hover to read the current status.
 - Search, preview, and pin frequently used items. Supports text, links, HTML/RTF rich text, images, and files.
 - Click an item or press Return to close the panel, return to the previous app, and paste. Automatic paste requires permission in **System Settings → Privacy & Security → Accessibility**. Without permission, the item is still copied to the system clipboard so you can press ⌘V yourself.
 - File history stores paths only. If an original file is moved or deleted, the item is marked unavailable.

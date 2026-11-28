@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Combine
 import SwiftUI
 
 private final class ClipboardPanel: NSPanel {
@@ -17,6 +18,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var modalPresented = false
     private var isHidingPanel = false
     private var deactivationObserver: NSObjectProtocol?
+    private var statusSubscription: AnyCancellable?
     private lazy var hotKey = GlobalHotKey { [weak self] in self?.toggle() }
 
     init(state: AppState) {
@@ -24,13 +26,19 @@ final class PanelController: NSObject, NSWindowDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
         if let button = statusItem.button {
-            button.image = BrandIcon.statusImage
-                ?? NSImage(systemSymbolName: "clipboard", accessibilityDescription: "ElegantClipbar")
-            button.image?.isTemplate = true
             button.target = self
             button.action = #selector(statusItemClicked)
-            button.toolTip = "ElegantClipbar · \(state.preferences.shortcut.displayString)"
         }
+        statusSubscription = state.$isPaused.combineLatest(state.preferences.$shortcut)
+            .sink { [weak self] isPaused, shortcut in
+                guard let button = self?.statusItem.button else { return }
+                let status = isPaused ? L10n.text("已暂停记录", "Capture paused")
+                    : L10n.text("正在记录剪贴板", "Capturing clipboard")
+                button.image = BrandIcon.statusImage(isPaused: isPaused)
+                    ?? NSImage(systemSymbolName: isPaused ? "clipboard" : "clipboard.fill", accessibilityDescription: status)
+                button.toolTip = "ElegantClipbar · \(status) · \(shortcut.displayString)"
+                button.setAccessibilityLabel("ElegantClipbar · \(status)")
+            }
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -52,7 +60,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         state.registerShortcut = { [weak self] shortcut in
             guard let self else { return }
             try self.hotKey.register(shortcut)
-            self.statusItem.button?.toolTip = "ElegantClipbar · \(shortcut.displayString)"
         }
         state.suspendShortcut = { [weak self] in self?.hotKey.unregister() }
         if !state.isDemo {
@@ -112,6 +119,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func stop() {
+        statusSubscription?.cancel()
         removeEventMonitors()
         hotKey.unregister()
         NSStatusBar.system.removeStatusItem(statusItem)
