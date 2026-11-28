@@ -2,7 +2,7 @@
 
 English | [中文](README.md)
 
-A menu-bar clipboard manager for macOS. The interface follows ClashBar, the appearance follows the system light/dark mode, and data stays on your Mac. Built with Swift, SwiftUI, and a little AppKit, with no third-party dependencies. Runs on macOS 13 or later on Apple Silicon and Intel.
+A menu-bar clipboard manager for macOS. The interface follows ClashBar, the appearance follows the system light/dark mode, and data stays on your Mac; the only network access is the update check. Built with Swift, SwiftUI, and a little AppKit, with no third-party dependencies. Runs on macOS 13 or later on Apple Silicon and Intel.
 
 ## Usage
 
@@ -13,7 +13,9 @@ A menu-bar clipboard manager for macOS. The interface follows ClashBar, the appe
 - Only identical content and formats are deduplicated and moved to the top; the same text in different formats stays separate.
 - Ordinary history keeps at most **1,000 items and 30 days** by default; exceeding either limit removes the oldest. Pinned items are kept.
 
-Settings: launch at login, shortcut, history retention, excluded apps, local backup import/export, and separate Capture and Paste sounds (off by default, with preview).
+Settings: launch at login, shortcut, history retention, excluded apps, local backup import/export, separate Capture and Paste sounds (off by default, with preview), and updates.
+
+Updates are checked automatically every 7 days by default (or every day, every 30 days, or never), and on demand. A check only reads the public GitHub Release information. When a new version is found, one click downloads the portable ZIP, verifies its SHA-256, bundle ID, version, and signature, replaces the current app, and relaunches it. If the app runs from a read-only location such as the DMG, the download page opens instead. Re-grant Accessibility after updating, as described above.
 
 The native version starts with empty history and imports native backups only. Translation, WebDAV sync, custom themes, groups, separate favorites, and toolbar customization are out of scope; the previous implementation remains in Git history.
 

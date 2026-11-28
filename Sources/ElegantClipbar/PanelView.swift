@@ -222,13 +222,17 @@ struct PanelView: View {
                         .buttonStyle(.borderless)
                         .accessibilityLabel(L10n.text("关闭提示", "Dismiss message"))
                 }
-                if state.needsAccessibility {
-                    Button(L10n.text("开启辅助功能权限…", "Enable Accessibility…")) { state.requestAccessibility() }
-                        .font(PanelStyle.caption)
-                } else if state.statusIsError {
-                    Button(L10n.text("重试读取历史", "Retry loading history")) { state.retryStorage() }
-                        .font(PanelStyle.caption)
+                Group {
+                    if state.needsAccessibility {
+                        Button(L10n.text("开启辅助功能权限…", "Enable Accessibility…")) { state.requestAccessibility() }
+                    } else if state.statusAction == .retryStorage {
+                        Button(L10n.text("重试读取历史", "Retry loading history")) { state.retryStorage() }
+                    } else if state.statusAction == .installUpdate, let update = state.availableUpdate {
+                        Button(L10n.text("安装 \(update.version) 并重启", "Install \(update.version) and Relaunch")) { state.installUpdate() }
+                            .disabled(state.isInstallingUpdate)
+                    }
                 }
+                .font(PanelStyle.caption)
             }
             .padding(PanelStyle.padding)
             .frame(maxWidth: .infinity, alignment: .leading)

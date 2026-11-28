@@ -19,10 +19,16 @@ final class Preferences: ObservableObject {
     @Published var shortcut: GlobalHotKey.Shortcut {
         didSet { defaults.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut") }
     }
+    @Published var checksForUpdates: Bool { didSet { defaults.set(checksForUpdates, forKey: "update.automatic") } }
+    @Published var updateCheckIntervalDays: Int { didSet { defaults.set(updateCheckIntervalDays, forKey: "update.intervalDays") } }
+    @Published var lastUpdateCheck: Date? { didSet { defaults.set(lastUpdateCheck, forKey: "update.lastCheck") } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        defaults.register(defaults: ["history.maxCount": 1_000, "history.maxAgeDays": 30])
+        defaults.register(defaults: [
+            "history.maxCount": 1_000, "history.maxAgeDays": 30,
+            "update.automatic": true, "update.intervalDays": UpdateSchedule.defaultIntervalDays
+        ])
         maxCount = max(1, defaults.integer(forKey: "history.maxCount"))
         maxAgeDays = max(1, defaults.integer(forKey: "history.maxAgeDays"))
         recordSound = defaults.bool(forKey: "sound.record")
@@ -31,5 +37,9 @@ final class Preferences: ObservableObject {
             .flatMap { try? JSONDecoder().decode([ExcludedApp].self, from: $0) } ?? []
         shortcut = defaults.data(forKey: "shortcut")
             .flatMap { try? JSONDecoder().decode(GlobalHotKey.Shortcut.self, from: $0) } ?? .default
+        checksForUpdates = defaults.bool(forKey: "update.automatic")
+        let interval = defaults.integer(forKey: "update.intervalDays")
+        updateCheckIntervalDays = UpdateSchedule.intervalChoices.contains(interval) ? interval : UpdateSchedule.defaultIntervalDays
+        lastUpdateCheck = defaults.object(forKey: "update.lastCheck") as? Date
     }
 }

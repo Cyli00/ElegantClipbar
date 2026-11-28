@@ -21,7 +21,13 @@ Product scope: [migration decision](docs/adr/0001-native-macos.md). Visual rules
 - Pinning needs no confirmation; deleting asks first and never touches original files.
 - Backup import validates the whole archive and merges in one transaction; any invalid row leaves current history unchanged. Old Windows backups are rejected.
 - Retention accepts 1–100000 entries and 1–36500 days. Pinned records are exempt.
-- Status messages stay until dismissed or replaced; errors offer a retry. Clipboard content never appears in logs.
+- Status messages stay until dismissed or replaced; storage errors offer a retry. Clipboard content never appears in logs.
+
+## Updates
+
+- Automatic checks are on by default every 7 days (1, 7 or 30 selectable); due checks are evaluated hourly. A check reads only the latest GitHub Release. Automatic failures stay silent and are retried at the next hourly evaluation; manual failures are shown.
+- Installing is always an explicit click. It verifies the portable ZIP size, its SHA-256 from the same release, bundle ID, version and code signature, then swaps the bundle atomically and relaunches. Any failure leaves the installed app untouched. Read-only or translocated copies open the release page instead.
+- Demo mode never checks automatically or installs.
 
 ## Panel lifecycle
 

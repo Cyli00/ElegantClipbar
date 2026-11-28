@@ -64,7 +64,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         state.suspendShortcut = { [weak self] in self?.hotKey.unregister() }
         if !state.isDemo {
             do { try hotKey.register(state.preferences.shortcut) }
-            catch { state.report(error.localizedDescription, isError: true) }
+            catch { state.report(error) }
         }
     }
 

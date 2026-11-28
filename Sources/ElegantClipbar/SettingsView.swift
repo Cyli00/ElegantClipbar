@@ -85,6 +85,35 @@ struct SettingsView: View {
                     caption(L10n.text("备份包含历史正文和图片。导入会合并记录；仅支持 Swift 版备份。", "Backups contain clipboard text and images. Import merges entries; only native-version backups are supported."))
                     caption(L10n.text("文件仅保留位置；原文件移动或删除后将不可用。", "Files are stored as paths; moved or deleted files become unavailable."))
                 }
+
+                section(L10n.text("更新", "Updates")) {
+                    settingToggle(L10n.text("自动检查更新", "Check automatically"), isOn: $preferences.checksForUpdates)
+                    HStack {
+                        Text(L10n.text("检查间隔", "Check every"))
+                        Spacer(minLength: 4)
+                        Picker(L10n.text("检查间隔", "Check every"), selection: $preferences.updateCheckIntervalDays) {
+                            ForEach(UpdateSchedule.intervalChoices, id: \.self) { days in
+                                Text(days == 1 ? L10n.text("每天", "Day") : L10n.text("每 \(days) 天", "\(days) days")).tag(days)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                    }
+                    .disabled(!preferences.checksForUpdates)
+                    HStack {
+                        Button(state.isCheckingForUpdates ? L10n.text("正在检查…", "Checking…") : L10n.text("检查更新", "Check Now")) {
+                            state.checkForUpdates(userInitiated: true)
+                        }
+                        .disabled(state.isCheckingForUpdates || state.isInstallingUpdate || state.currentVersion == nil)
+                        if let update = state.availableUpdate {
+                            Button(L10n.text("安装 \(update.version)", "Install \(update.version)")) { state.installUpdate() }
+                                .disabled(state.isInstallingUpdate || state.isDemo)
+                        }
+                        if state.isCheckingForUpdates || state.isInstallingUpdate { ProgressView().controlSize(.small) }
+                    }
+                    caption(updateCaption)
+                }
             }
             .toggleStyle(.switch)
             .controlSize(.small)
@@ -94,6 +123,12 @@ struct SettingsView: View {
             count = String(preferences.maxCount)
             days = String(preferences.maxAgeDays)
         }
+    }
+
+    private var updateCaption: String {
+        let version = state.currentVersion.map { L10n.text("当前版本 \($0)", "Version \($0)") } ?? L10n.text("开发构建", "Development build")
+        guard let lastCheck = preferences.lastUpdateCheck else { return version }
+        return version + L10n.text(" · 上次检查 ", " · Last checked ") + lastCheck.formatted(date: .abbreviated, time: .shortened)
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

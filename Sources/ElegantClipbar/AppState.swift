@@ -6,11 +6,17 @@ import UniformTypeIdentifiers
 @MainActor
 final class AppState: ObservableObject {
     enum Page { case history, settings, preview }
+    enum StatusAction { case retryStorage, installUpdate }
 
     let preferences: Preferences
     let directory: URL
     let isDemo: Bool
     let pasteService: PasteService
+    let currentVersion = AppVersion.current
+    private let updateService = UpdateService()
+    private var updateTask: Task<Void, Never>?
+    private var updateSchedule: Task<Void, Never>?
+    private static let updateScheduleTick = Duration.seconds(3_600)
     private let io = DispatchQueue(label: "app.elegantclipbar.storage", qos: .userInitiated)
     private var store: ClipboardStore?
     private var subscriptions = Set<AnyCancellable>()
@@ -39,7 +45,11 @@ final class AppState: ObservableObject {
     @Published var isPaused = false { didSet { monitor.isPaused = isPaused } }
     @Published var status: String?
     @Published var statusIsError = false
+    @Published var statusAction: StatusAction?
     @Published var needsAccessibility = false
+    @Published var availableUpdate: UpdateRelease?
+    @Published var isCheckingForUpdates = false
+    @Published var isInstallingUpdate = false
     @Published var previewRecord: ClipboardRecord?
     @Published var previewPayload: ClipboardPayload?
     @Published var pendingDeletion: ClipboardRecord?
@@ -65,7 +75,7 @@ final class AppState: ObservableObject {
         self.preferences = preferences
         self.pasteService = pasteService ?? PasteService()
         do { store = try ClipboardStore(directory: directory) }
-        catch { report(error.localizedDescription, isError: true) }
+        catch { report(error) }
         preferences.$excludedApps.sink { [weak self] apps in
             self?.monitor.excludedBundleIdentifiers = Set(apps.map(\.id))
         }.store(in: &subscriptions)
@@ -75,6 +85,13 @@ final class AppState: ObservableObject {
             cleanupTimer = Timer.scheduledTimer(withTimeInterval: 3_600, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.pruneHistory() }
             }
+            updateSchedule = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                while !Task.isCancelled {
+                    self?.checkForUpdatesIfDue()
+                    try? await Task.sleep(for: Self.updateScheduleTick)
+                }
+            }
         }
         pruneHistory()
     }
@@ -83,13 +100,81 @@ final class AppState: ObservableObject {
         monitor.stop()
         cleanupTimer?.invalidate()
         accessibilityGrantWatch?.cancel()
+        updateSchedule?.cancel()
+        updateTask?.cancel()
     }
 
     var selectedRecord: ClipboardRecord? { records.first { $0.id == selectedID } }
 
-    func report(_ text: String, isError: Bool = false) {
+    func report(_ text: String, isError: Bool = false, action: StatusAction? = nil) {
         status = text
         statusIsError = isError
+        statusAction = action
+    }
+
+    func report(_ error: Error) {
+        report(error.localizedDescription, isError: true, action: error is ClipboardStoreError ? .retryStorage : nil)
+    }
+
+    func checkForUpdatesIfDue() {
+        guard preferences.checksForUpdates,
+              UpdateSchedule.isDue(lastCheck: preferences.lastUpdateCheck, now: Date(),
+                                   intervalDays: preferences.updateCheckIntervalDays) else { return }
+        checkForUpdates(userInitiated: false)
+    }
+
+    func checkForUpdates(userInitiated: Bool) {
+        guard let currentVersion, updateTask == nil else { return }
+        isCheckingForUpdates = true
+        updateTask = Task {
+            defer {
+                isCheckingForUpdates = false
+                updateTask = nil
+            }
+            do {
+                let release = try await updateService.latestRelease()
+                preferences.lastUpdateCheck = Date()
+                if release.version > currentVersion {
+                    availableUpdate = release
+                    report(L10n.text("发现新版本 \(release.version)。", "Version \(release.version) is available."), action: .installUpdate)
+                } else {
+                    availableUpdate = nil
+                    if userInitiated { report(L10n.text("已是最新版本。", "ElegantClipbar is up to date.")) }
+                }
+            } catch {
+                if userInitiated && !Task.isCancelled { report(error) }
+            }
+        }
+    }
+
+    func installUpdate() {
+        guard let release = availableUpdate, updateTask == nil, !isDemo else { return }
+        guard let appURL = UpdateService.installableBundleURL(Bundle.main.bundleURL),
+              let bundleIdentifier = Bundle.main.bundleIdentifier else {
+            NSWorkspace.shared.open(release.pageURL)
+            report(L10n.text("当前位置无法自动更新，已打开下载页面。", "This copy can't update itself here. The download page is open."))
+            return
+        }
+        isInstallingUpdate = true
+        report(L10n.text("正在下载并安装 \(release.version)…", "Downloading and installing \(release.version)…"))
+        updateTask = Task {
+            defer {
+                isInstallingUpdate = false
+                updateTask = nil
+            }
+            do {
+                try await updateService.install(release, replacing: appURL, bundleIdentifier: bundleIdentifier)
+            } catch {
+                report(L10n.text("更新失败：", "Update failed: ") + error.localizedDescription, isError: true, action: .installUpdate)
+                return
+            }
+            do {
+                try UpdateService.relaunch(appURL, afterExitOf: ProcessInfo.processInfo.processIdentifier)
+                NSApp.terminate(nil)
+            } catch {
+                report(L10n.text("已安装 \(release.version)，请退出后重新打开。", "Installed \(release.version). Quit and reopen ElegantClipbar."))
+            }
+        }
     }
 
     func reload(resetLimit: Bool = false) {
@@ -111,7 +196,7 @@ final class AppState: ObservableObject {
                 if !self.records.contains(where: { $0.id == self.selectedID }) {
                     self.selectedID = self.records.first?.id
                 }
-            case .failure(let error): self.report(error.localizedDescription, isError: true)
+            case .failure(let error): self.report(error)
             }
         }
     }
@@ -142,7 +227,7 @@ final class AppState: ObservableObject {
                 SoundService.record(isEnabled: self.preferences.recordSound)
                 if record.kind == .image { Task { _ = await self.loadThumbnail(for: record) } }
                 self.reload()
-            case .failure(let error): self.report(error.localizedDescription, isError: true)
+            case .failure(let error): self.report(error)
             }
         }
     }
@@ -151,14 +236,14 @@ final class AppState: ObservableObject {
         let count = preferences.maxCount
         let days = preferences.maxAgeDays
         perform({ try $0.prune(maxCount: count, maxAgeDays: days) }) { [weak self] result in
-            if case .failure(let error) = result { self?.report(error.localizedDescription, isError: true) }
+            if case .failure(let error) = result { self?.report(error) }
             self?.reload()
         }
     }
 
     func togglePin(_ record: ClipboardRecord) {
         perform({ try $0.setPinned(!record.isPinned, id: record.id) }) { [weak self] result in
-            if case .failure(let error) = result { self?.report(error.localizedDescription, isError: true) }
+            if case .failure(let error) = result { self?.report(error) }
             self?.pruneHistory()
         }
     }
@@ -172,7 +257,7 @@ final class AppState: ObservableObject {
                 self.report(L10n.text("已删除历史记录。", "History entry deleted."))
                 if self.previewRecord?.id == record.id { self.goBack() }
                 self.reload()
-            case .failure(let error): self.report(error.localizedDescription, isError: true)
+            case .failure(let error): self.report(error)
             }
         }
     }
@@ -186,7 +271,7 @@ final class AppState: ObservableObject {
             guard let self, self.page == .preview, self.previewRecord?.id == record.id else { return }
             switch result {
             case .success(let payload): self.previewPayload = payload
-            case .failure(let error): self.report(error.localizedDescription, isError: true)
+            case .failure(let error): self.report(error)
             }
         }
     }
@@ -229,7 +314,7 @@ final class AppState: ObservableObject {
             switch result {
             case .failure(let error):
                 self.isPasting = false
-                self.report(error.localizedDescription, isError: true)
+                self.report(error)
             case .success(let payload):
                 if copyOnly {
                     defer { self.isPasting = false }
@@ -237,7 +322,7 @@ final class AppState: ObservableObject {
                         try self.pasteService.write(payload, plainTextOnly: plainTextOnly)
                         self.monitor.ignoreCurrentChange()
                         self.report(L10n.text("已复制。", "Copied."))
-                    } catch { self.report(error.localizedDescription, isError: true) }
+                    } catch { self.report(error) }
                     return
                 }
                 Task { @MainActor in
@@ -306,7 +391,7 @@ final class AppState: ObservableObject {
     func cancelShortcutRecording() {
         isRecordingShortcut = false
         do { try registerShortcut?(preferences.shortcut) }
-        catch { report(error.localizedDescription, isError: true) }
+        catch { report(error) }
     }
 
     func updateShortcut(_ value: GlobalHotKey.Shortcut) {
@@ -318,7 +403,7 @@ final class AppState: ObservableObject {
         } catch {
             isRecordingShortcut = false
             try? registerShortcut?(preferences.shortcut)
-            report(error.localizedDescription, isError: true)
+            report(error)
         }
     }
 
@@ -332,7 +417,7 @@ final class AppState: ObservableObject {
                 report(L10n.text("请在系统设置的登录项中允许 ElegantClipbar。", "Allow ElegantClipbar in System Settings → Login Items."))
                 SMAppService.openSystemSettingsLoginItems()
             }
-        } catch { report(error.localizedDescription, isError: true) }
+        } catch { report(error) }
     }
 
     func chooseExcludedApplication() {
@@ -373,7 +458,7 @@ final class AppState: ObservableObject {
                     self?.backupBusy = false
                     switch result {
                     case .success: self?.report(L10n.text("备份已导出。", "Backup exported."))
-                    case .failure(let error): self?.report(error.localizedDescription, isError: true)
+                    case .failure(let error): self?.report(error)
                     }
                 }
             }
@@ -399,7 +484,7 @@ final class AppState: ObservableObject {
                     case .success(let count):
                         self.report(L10n.text("已合并 \(count) 条新记录。", "Merged \(count) new entries."))
                         self.pruneHistory()
-                    case .failure(let error): self.report(error.localizedDescription, isError: true)
+                    case .failure(let error): self.report(error)
                     }
                 }
             }
@@ -409,7 +494,7 @@ final class AppState: ObservableObject {
     func retryStorage() {
         if store == nil {
             do { store = try ClipboardStore(directory: directory) }
-            catch { report(error.localizedDescription, isError: true); return }
+            catch { report(error); return }
         }
         status = nil
         reload()
@@ -419,9 +504,7 @@ final class AppState: ObservableObject {
                                 completion: @escaping (Result<Value, Error>) -> Void) {
         guard let store else {
             isLoading = false
-            completion(.failure(NSError(domain: "ElegantClipbar", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: L10n.text("无法打开历史存储，请检查数据目录权限后重试。", "Cannot open history. Check folder permissions and retry.")
-            ])))
+            completion(.failure(ClipboardStoreError.unavailable))
             return
         }
         io.async {

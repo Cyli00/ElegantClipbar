@@ -9,6 +9,7 @@ enum ClipboardStoreError: LocalizedError {
     case invalidBackup
     case unsupportedBackupVersion
     case invalidRetention
+    case unavailable
 
     var errorDescription: String? {
         switch self {
@@ -18,6 +19,7 @@ enum ClipboardStoreError: LocalizedError {
         case .invalidBackup: return "备份文件无效或已损坏。"
         case .unsupportedBackupVersion: return "此备份版本不受支持。"
         case .invalidRetention: return "历史保留数量和天数不能为负数。"
+        case .unavailable: return L10n.text("无法打开历史存储，请检查数据目录权限后重试。", "Cannot open history. Check folder permissions and retry.")
         }
     }
 }
