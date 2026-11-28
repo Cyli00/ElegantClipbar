@@ -57,11 +57,32 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             ("let clipboard = NSPasteboard.general", .text, "Xcode"),
             ("会议安排\n星期五 15:00 · 产品讨论", .text, "Calendar")
         ]
-        for (text, kind, source) in examples {
-            let payload = ClipboardPayload(items: [ClipboardPayloadItem(representations: [
+        var payloads = examples.map { text, kind, source in
+            (ClipboardPayload(items: [ClipboardPayloadItem(representations: [
                 NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)
-            ])], plainText: text, kind: kind)
+            ])], plainText: text, kind: kind), source)
+        }
+        let images = [(NSSize(width: 1_280, height: 720), [NSColor.systemTeal, .systemIndigo], "Preview"),
+                      (NSSize(width: 360, height: 640), [NSColor.systemOrange, .systemPink], "Photos")]
+        for (offset, (size, colors, source)) in images.enumerated() {
+            guard let png = demoImage(size: size, colors: colors) else { continue }
+            let payload = ClipboardPayload(items: [ClipboardPayloadItem(representations: [
+                NSPasteboard.PasteboardType.png.rawValue: png
+            ])], plainText: "", kind: .image)
+            payloads.insert((payload, source), at: 1 + offset * 2)
+        }
+        for (payload, source) in payloads {
             state.capture(payload, source: ClipboardSource(name: source, bundleIdentifier: nil))
         }
+    }
+
+    private func demoImage(size: NSSize, colors: [NSColor]) -> Data? {
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSGradient(colors: colors)?.draw(in: rect, angle: 35)
+            NSColor.white.withAlphaComponent(0.8).setFill()
+            NSBezierPath(roundedRect: rect.insetBy(dx: rect.width * 0.3, dy: rect.height * 0.3), xRadius: 18, yRadius: 18).fill()
+            return true
+        }
+        return image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
     }
 }

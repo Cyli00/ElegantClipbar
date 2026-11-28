@@ -18,6 +18,8 @@ enum PanelStyle {
     static let bodySize: CGFloat = 13
     static let captionSize: CGFloat = 11
     static let rowHeight: CGFloat = 60
+    static let thumbnailSize = CGSize(width: 272, height: 48)
+    static let thumbnailScale: CGFloat = 2
     static let titleSize: CGFloat = 15
     static let logoSize: CGFloat = 40
     static let iconButtonSize: CGFloat = 26

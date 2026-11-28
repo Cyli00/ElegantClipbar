@@ -1,5 +1,4 @@
 import AppKit
-import ImageIO
 import SwiftUI
 
 struct PreviewView: View {
@@ -43,8 +42,8 @@ struct PreviewView: View {
         switch payload.kind {
         case .image:
             ScrollView {
-                if let image = imageThumbnail(payload) {
-                    Image(nsImage: image).resizable().scaledToFit().padding(12)
+                if let image = payload.imageThumbnail(fitting: CGSize(width: 1_024, height: 1_024)) {
+                    Image(nsImage: NSImage(cgImage: image, size: .zero)).resizable().scaledToFit().padding(12)
                         .accessibilityLabel(L10n.text("剪贴板图片预览", "Clipboard image preview"))
                 } else {
                     Text(L10n.text("无法预览这张图片。", "This image cannot be previewed.")).padding()
@@ -83,22 +82,6 @@ struct PreviewView: View {
             item.representations[NSPasteboard.PasteboardType.fileURL.rawValue]
                 .flatMap { String(data: $0, encoding: .utf8) }.flatMap { URL(string: $0) }
         }
-    }
-
-    private func imageThumbnail(_ payload: ClipboardPayload) -> NSImage? {
-        for item in payload.items {
-            for type in [NSPasteboard.PasteboardType.png, .tiff] {
-                guard let data = item.representations[type.rawValue],
-                      let source = CGImageSourceCreateWithData(data as CFData, nil),
-                      let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 1_024,
-                        kCGImageSourceCreateThumbnailWithTransform: true
-                      ] as CFDictionary) else { continue }
-                return NSImage(cgImage: thumbnail, size: .zero)
-            }
-        }
-        return nil
     }
 }
 

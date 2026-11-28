@@ -45,7 +45,7 @@ Panel chrome uses the system monospaced font; clipboard content uses the regular
 
 ## Layout
 
-The header holds the mascot, title with capture status, and pause, settings and power buttons. History has a search field, a count heading, and rows with two preview lines over source and time. A status strip appears above the footer only while a message is shown. The footer shows the shortcut, paste progress and the Escape hint.
+The header holds the mascot, title with capture status, and pause, settings and power buttons. History has a search field, a count heading, and rows with two preview lines over source and time. Image rows show a thumbnail up to 48 pt tall instead; it is rendered from the stored image on demand, cached in memory, and a tonal placeholder holds its space meanwhile. A status strip appears above the footer only while a message is shown. The footer shows the shortcut, paste progress and the Escape hint.
 
 ## Elevation & Depth
 

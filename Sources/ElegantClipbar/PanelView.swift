@@ -154,6 +154,8 @@ struct PanelView: View {
                     LazyVStack(spacing: 2) {
                         ForEach(state.records) { record in
                             HistoryRow(record: record, selected: state.selectedID == record.id,
+                                       cachedThumbnail: state.cachedThumbnail(for: record),
+                                       loadThumbnail: { await state.loadThumbnail(for: $0) },
                                        paste: { state.paste(record) },
                                        preview: { state.showPreview(record) },
                                        pin: { state.togglePin(record) })
@@ -252,10 +254,14 @@ struct PanelView: View {
 private struct HistoryRow: View {
     let record: ClipboardRecord
     let selected: Bool
+    let cachedThumbnail: NSImage?
+    let loadThumbnail: @MainActor (ClipboardRecord) async -> NSImage?
     let paste: () -> Void
     let preview: () -> Void
     let pin: () -> Void
     @State private var hovered = false
+    @State private var loadedThumbnail: NSImage?
+    @State private var thumbnailUnavailable = false
 
     var body: some View {
         HStack(spacing: 3) {
@@ -266,11 +272,15 @@ private struct HistoryRow: View {
                         .foregroundStyle(record.kind.tint)
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(record.preview.isEmpty ? record.kind.title : record.preview)
-                            .font(.system(size: PanelStyle.bodySize, weight: .medium))
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if record.kind == .image && !thumbnailUnavailable {
+                            thumbnail
+                        } else {
+                            Text(record.preview.isEmpty ? record.kind.title : record.preview)
+                                .font(.system(size: PanelStyle.bodySize, weight: .medium))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         HStack(spacing: 4) {
                             Text(record.source?.name ?? record.kind.title)
                                 .lineLimit(1)
@@ -305,5 +315,33 @@ private struct HistoryRow: View {
             if selected { RoundedRectangle(cornerRadius: 1).fill(Color.accentColor).frame(width: 2, height: 22) }
         }
         .onHover { hovered = $0 }
+        .task(id: record.id) {
+            guard record.kind == .image, cachedThumbnail == nil else { return }
+            let image = await loadThumbnail(record)
+            guard !Task.isCancelled else { return }
+            loadedThumbnail = image
+            thumbnailUnavailable = image == nil
+        }
+    }
+
+    private var thumbnail: some View {
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        return Group {
+            if let image = loadedThumbnail ?? cachedThumbnail {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(maxWidth: image.size.width, maxHeight: image.size.height)
+                    .clipShape(shape)
+                    .overlay { shape.strokeBorder(PanelStyle.border.opacity(0.5), lineWidth: PanelStyle.stroke) }
+            } else {
+                shape.fill(PanelStyle.hover)
+                    .frame(width: PanelStyle.thumbnailSize.height * 16 / 9)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: PanelStyle.thumbnailSize.height,
+               maxHeight: PanelStyle.thumbnailSize.height, alignment: .leading)
+        .accessibilityHidden(true)
     }
 }

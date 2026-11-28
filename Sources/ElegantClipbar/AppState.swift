@@ -17,6 +17,13 @@ final class AppState: ObservableObject {
     private var requestID = UUID()
     private var visibleLimit = 100
     private var cleanupTimer: Timer?
+    private let thumbnailRenderer = ThumbnailRenderer()
+    private let thumbnails: NSCache<NSUUID, NSImage> = {
+        let cache = NSCache<NSUUID, NSImage>()
+        cache.totalCostLimit = 32 * 1_024 * 1_024
+        return cache
+    }()
+    private var unrenderableThumbnails = Set<UUID>()
 
     @Published var page: Page = .history
     @Published var records: [ClipboardRecord] = []
@@ -119,13 +126,15 @@ final class AppState: ObservableObject {
         let count = preferences.maxCount
         let days = preferences.maxAgeDays
         perform({ store in
-            _ = try store.record(payload: payload, source: source)
+            let record = try store.record(payload: payload, source: source)
             try store.prune(maxCount: count, maxAgeDays: days)
+            return record
         }) { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success:
+            case .success(let record):
                 SoundService.record(isEnabled: self.preferences.recordSound)
+                if record.kind == .image { Task { _ = await self.loadThumbnail(for: record) } }
                 self.reload()
             case .failure(let error): self.report(error.localizedDescription, isError: true)
             }
@@ -174,6 +183,28 @@ final class AppState: ObservableObject {
             case .failure(let error): self.report(error.localizedDescription, isError: true)
             }
         }
+    }
+
+    func cachedThumbnail(for record: ClipboardRecord) -> NSImage? {
+        thumbnails.object(forKey: record.id as NSUUID)
+    }
+
+    func loadThumbnail(for record: ClipboardRecord) async -> NSImage? {
+        if let cached = cachedThumbnail(for: record) { return cached }
+        guard record.kind == .image, !unrenderableThumbnails.contains(record.id), let store else { return nil }
+        let pixelBox = CGSize(width: PanelStyle.thumbnailSize.width * PanelStyle.thumbnailScale,
+                              height: PanelStyle.thumbnailSize.height * PanelStyle.thumbnailScale)
+        let rendered: CGImage?
+        do { rendered = try await thumbnailRenderer.render(record.id, from: store, fitting: pixelBox) }
+        catch { return nil }
+        guard let rendered else {
+            unrenderableThumbnails.insert(record.id)
+            return nil
+        }
+        let image = NSImage(cgImage: rendered, size: NSSize(width: CGFloat(rendered.width) / PanelStyle.thumbnailScale,
+                                                            height: CGFloat(rendered.height) / PanelStyle.thumbnailScale))
+        thumbnails.setObject(image, forKey: record.id as NSUUID, cost: rendered.bytesPerRow * rendered.height)
+        return image
     }
 
     func goBack() {
@@ -365,5 +396,12 @@ final class AppState: ObservableObject {
             let result = Result { try operation(store) }
             DispatchQueue.main.async { completion(result) }
         }
+    }
+}
+
+private actor ThumbnailRenderer {
+    func render(_ id: UUID, from store: ClipboardStore, fitting pixelBox: CGSize) throws -> CGImage? {
+        try Task.checkCancellation()
+        return try store.payload(for: id).imageThumbnail(fitting: pixelBox)
     }
 }

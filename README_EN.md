@@ -7,7 +7,7 @@ A menu-bar clipboard manager for macOS. The interface follows ClashBar, the appe
 ## Usage
 
 - Press **⌥⌘V** or click the menu bar icon to open history. A filled menu bar icon means capturing; an outlined one means paused. Toggle it from the panel.
-- Supports text, links, HTML/RTF rich text, images, and files, with search, preview, and pinning.
+- Supports text, links, HTML/RTF rich text, images, and files, with search, preview, and pinning. Images show a thumbnail right in the list.
 - Click an item or press Return to close the panel and paste into the previous app; Option+Return pastes plain text. Automatic paste requires permission in **System Settings → Privacy & Security → Accessibility**. Without it, the item is still copied so you can press ⌘V yourself.
 - Files are stored as paths. If an original file is moved or deleted, the item is marked unavailable.
 - Only identical content and formats are deduplicated and moved to the top; the same text in different formats stays separate.
