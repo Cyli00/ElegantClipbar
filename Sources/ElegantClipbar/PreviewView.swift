@@ -17,7 +17,7 @@ struct PreviewView: View {
                 .padding(12)
 
                 if let payload = state.previewPayload {
-                    preview(payload)
+                    preview(payload, recordID: record.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -38,41 +38,14 @@ struct PreviewView: View {
         }
     }
 
-    @ViewBuilder private func preview(_ payload: ClipboardPayload) -> some View {
+    @ViewBuilder private func preview(_ payload: ClipboardPayload, recordID: UUID) -> some View {
         switch payload.kind {
         case .image:
-            ScrollView {
-                if let image = payload.imageThumbnail(fitting: CGSize(width: 1_024, height: 1_024)) {
-                    Image(nsImage: NSImage(cgImage: image, size: .zero)).resizable().scaledToFit().padding(12)
-                        .accessibilityLabel(L10n.text("剪贴板图片预览", "Clipboard image preview"))
-                } else {
-                    Text(L10n.text("无法预览这张图片。", "This image cannot be previewed.")).padding()
-                }
-            }
+            AsyncImagePreview(recordID: recordID, payload: payload)
         case .file:
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(fileURLs(payload), id: \.absoluteString) { url in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label(url.lastPathComponent, systemImage: "doc")
-                                .font(.system(size: 13)).textSelection(.enabled)
-                            Text(url.path).font(PanelStyle.caption).foregroundStyle(.secondary)
-                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                            if FileManager.default.fileExists(atPath: url.path) {
-                                Button(L10n.text("在 Finder 中显示", "Show in Finder")) {
-                                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                                }.controlSize(.small)
-                            } else {
-                                Label(L10n.text("原文件已移动或删除", "File moved or deleted"), systemImage: "exclamationmark.triangle")
-                                    .font(PanelStyle.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }.padding(12)
-            }
+            FilePreviewList(recordID: recordID, urls: fileURLs(payload))
         default:
-            NativeTextPreview(payload: payload)
+            NativeTextPreview(recordID: recordID, payload: payload)
                 .padding(.horizontal, PanelStyle.padding)
         }
     }
@@ -85,8 +58,98 @@ struct PreviewView: View {
     }
 }
 
-private struct NativeTextPreview: NSViewRepresentable {
+private struct AsyncImagePreview: View {
+    let recordID: UUID
     let payload: ClipboardPayload
+    @State private var image: NSImage?
+    @State private var finished = false
+
+    var body: some View {
+        ScrollView {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(maxWidth: image.size.width, maxHeight: image.size.height)
+                    .frame(maxWidth: .infinity)
+                    .padding(12)
+                    .accessibilityLabel(L10n.text("剪贴板图片预览", "Clipboard image preview"))
+            } else if finished {
+                Text(L10n.text("无法预览这张图片。", "This image cannot be previewed.")).padding()
+            } else {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(24)
+            }
+        }
+        .task(id: recordID) {
+            image = nil
+            finished = false
+            let sourcePayload = payload
+            let rendered = await Task.detached(priority: .userInitiated) {
+                sourcePayload.imageThumbnail(fitting: CGSize(width: 1_024, height: 1_024))
+            }.value
+            guard !Task.isCancelled else { return }
+            if let rendered {
+                image = NSImage(cgImage: rendered, size: NSSize(width: CGFloat(rendered.width) / 2,
+                                                                height: CGFloat(rendered.height) / 2))
+            }
+            finished = true
+        }
+    }
+}
+
+private struct FilePreviewList: View {
+    let recordID: UUID
+    let urls: [URL]
+    @State private var availability: [String: Bool] = [:]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(urls, id: \.absoluteString) { url in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(url.lastPathComponent, systemImage: "doc")
+                            .font(.system(size: 13)).textSelection(.enabled)
+                        Text(url.path).font(PanelStyle.caption).foregroundStyle(.secondary)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        if availability[url.path] == true {
+                            Button(L10n.text("在 Finder 中显示", "Show in Finder")) {
+                                NSWorkspace.shared.activateFileViewerSelecting([url])
+                            }.controlSize(.small)
+                        } else if availability[url.path] == false {
+                            Label(L10n.text("原文件已移动或删除", "File moved or deleted"), systemImage: "exclamationmark.triangle")
+                                .font(PanelStyle.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.padding(12)
+        }
+        .task(id: recordID) {
+            let paths = urls.map(\.path)
+            let checked = await Task.detached(priority: .userInitiated) {
+                var result: [String: Bool] = [:]
+                result.reserveCapacity(paths.count)
+                for path in paths {
+                    result[path] = FileManager.default.fileExists(atPath: path)
+                }
+                return result
+            }.value
+            guard !Task.isCancelled else { return }
+            availability = checked
+        }
+    }
+}
+
+private struct NativeTextPreview: NSViewRepresentable {
+    let recordID: UUID
+    let payload: ClipboardPayload
+
+    final class Coordinator {
+        var lastRecordID: UUID?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -97,6 +160,7 @@ private struct NativeTextPreview: NSViewRepresentable {
         text.isSelectable = true
         text.drawsBackground = false
         text.isRichText = true
+        text.textColor = .labelColor
         text.textContainerInset = NSSize(width: 4, height: 8)
         text.isVerticallyResizable = true
         text.isHorizontallyResizable = false
@@ -109,14 +173,34 @@ private struct NativeTextPreview: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let text = scroll.documentView as? NSTextView else { return }
+        guard context.coordinator.lastRecordID != recordID else { return }
+        context.coordinator.lastRecordID = recordID
         let rtf = payload.items.first?.representations[NSPasteboard.PasteboardType.rtf.rawValue]
         if let rtf, let attributed = NSAttributedString(rtf: rtf, documentAttributes: nil) {
-            text.textStorage?.setAttributedString(attributed)
+            text.textStorage?.setAttributedString(Self.adaptingDarkMode(attributed))
         } else {
             text.textStorage?.setAttributedString(NSAttributedString(string: payload.plainText, attributes: [
                 .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor
             ]))
         }
         text.setAccessibilityLabel(L10n.text("剪贴板内容预览", "Clipboard content preview"))
+    }
+
+    private static func adaptingDarkMode(_ attributed: NSAttributedString) -> NSAttributedString {
+        let mutable = NSMutableAttributedString(attributedString: attributed)
+        let fullRange = NSRange(location: 0, length: mutable.length)
+        mutable.enumerateAttributes(in: fullRange, options: []) { attributes, range, _ in
+            guard attributes[.backgroundColor] == nil else { return }
+            guard let color = attributes[.foregroundColor] as? NSColor else {
+                mutable.addAttribute(.foregroundColor, value: NSColor.labelColor, range: range)
+                return
+            }
+            if let rgb = color.usingColorSpace(.sRGB),
+               rgb.alphaComponent > 0.9,
+               max(rgb.redComponent, rgb.greenComponent, rgb.blueComponent) < 0.15 {
+                mutable.addAttribute(.foregroundColor, value: NSColor.labelColor, range: range)
+            }
+        }
+        return mutable
     }
 }
