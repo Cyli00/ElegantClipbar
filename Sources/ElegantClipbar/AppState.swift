@@ -15,20 +15,25 @@ final class AppState: ObservableObject {
     let currentVersion = AppVersion.current
     private let updateService = UpdateService()
     private var updateTask: Task<Void, Never>?
-    private var updateSchedule: Task<Void, Never>?
-    private static let updateScheduleTick = Duration.seconds(3_600)
+    private var initialUpdateTask: Task<Void, Never>?
+    private var searchDebounceTask: Task<Void, Never>?
     private let io = DispatchQueue(label: "app.elegantclipbar.storage", qos: .userInitiated)
     private var store: ClipboardStore?
     private var subscriptions = Set<AnyCancellable>()
-    private var requestID = UUID()
+    private let requestGate = RequestGate()
     private var visibleLimit = 100
-    private var cleanupTimer: Timer?
+    private var maintenanceTimer: Timer?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private var isPanelVisible = true
+    private var needsReload = true
+    private var hasLoadedOnce = false
     private let thumbnailRenderer = ThumbnailRenderer()
     private let thumbnails: NSCache<NSUUID, NSImage> = {
         let cache = NSCache<NSUUID, NSImage>()
-        cache.totalCostLimit = 32 * 1_024 * 1_024
+        cache.totalCostLimit = 8 * 1_024 * 1_024
         return cache
     }()
+    private var inFlightThumbnails: [UUID: Task<CGImage?, Never>] = [:]
     private var unrenderableThumbnails = Set<UUID>()
     private var promptedForAccessibility = false
     private var accessibilityGrantWatch: Task<Void, Never>?
@@ -47,6 +52,7 @@ final class AppState: ObservableObject {
     @Published var statusIsError = false
     @Published var statusAction: StatusAction?
     @Published var needsAccessibility = false
+    @Published var hasAccessibilityPermission = false
     @Published var availableUpdate: UpdateRelease?
     @Published var isCheckingForUpdates = false
     @Published var isInstallingUpdate = false
@@ -74,34 +80,75 @@ final class AppState: ObservableObject {
         self.isDemo = isDemo
         self.preferences = preferences
         self.pasteService = pasteService ?? PasteService()
+        self.hasAccessibilityPermission = self.pasteService.hasAccessibilityPermission
         do { store = try ClipboardStore(directory: directory) }
         catch { report(error) }
         preferences.$excludedApps.sink { [weak self] apps in
             self?.monitor.excludedBundleIdentifiers = Set(apps.map(\.id))
         }.store(in: &subscriptions)
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        pressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.thumbnails.removeAllObjects() }
+        }
+        pressure.resume()
+        memoryPressureSource = pressure
         if !isDemo {
             loginEnabled = SMAppService.mainApp.status == .enabled
             monitor.start()
-            cleanupTimer = Timer.scheduledTimer(withTimeInterval: 3_600, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.pruneHistory() }
-            }
-            updateSchedule = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(15))
-                while !Task.isCancelled {
+            // Coalesce hourly pruning and due-update checks into one high-tolerance timer.
+            let timer = Timer(timeInterval: 3_600, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.pruneHistory(reloadOnlyIfRemoved: true)
                     self?.checkForUpdatesIfDue()
-                    try? await Task.sleep(for: Self.updateScheduleTick)
                 }
             }
+            timer.tolerance = 600
+            RunLoop.main.add(timer, forMode: .common)
+            maintenanceTimer = timer
+            initialUpdateTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15), tolerance: .seconds(5))
+                guard !Task.isCancelled else { return }
+                self?.checkForUpdatesIfDue()
+            }
         }
-        pruneHistory()
+        pruneHistory(reloadOnlyIfRemoved: false)
     }
 
     func stop() {
         monitor.stop()
-        cleanupTimer?.invalidate()
+        maintenanceTimer?.invalidate()
+        maintenanceTimer = nil
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
+        searchDebounceTask?.cancel()
         accessibilityGrantWatch?.cancel()
-        updateSchedule?.cancel()
+        initialUpdateTask?.cancel()
         updateTask?.cancel()
+        for task in inFlightThumbnails.values { task.cancel() }
+        inFlightThumbnails.removeAll()
+        thumbnails.removeAllObjects()
+    }
+
+    func setPanelVisible(_ visible: Bool) {
+        isPanelVisible = visible
+        if visible {
+            refreshAccessibilityStatus()
+            if needsReload || !hasLoadedOnce {
+                reload()
+            }
+        } else {
+            searchDebounceTask?.cancel()
+        }
+    }
+
+    func refreshAccessibilityStatus() {
+        let granted = pasteService.hasAccessibilityPermission
+        if hasAccessibilityPermission != granted {
+            hasAccessibilityPermission = granted
+        }
+        if granted && needsAccessibility {
+            needsAccessibility = false
+        }
     }
 
     var selectedRecord: ClipboardRecord? { records.first { $0.id == selectedID } }
@@ -177,22 +224,36 @@ final class AppState: ObservableObject {
         }
     }
 
+    func scheduleSearchReload() {
+        searchDebounceTask?.cancel()
+        if query.isEmpty {
+            reload(resetLimit: true)
+            return
+        }
+        searchDebounceTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(90), tolerance: .milliseconds(20)) }
+            catch { return }
+            self?.reload(resetLimit: true)
+        }
+    }
+
     func reload(resetLimit: Bool = false) {
         if resetLimit { visibleLimit = 100 }
-        let token = UUID()
-        requestID = token
+        let token = requestGate.next()
         let search = query
         let limit = visibleLimit
+        needsReload = false
         isLoading = true
-        perform({ store in
-            (try store.records(query: search, limit: limit), try store.count(query: search))
+        performIfCurrent(token: token, { store in
+            try store.page(query: search, limit: limit)
         }) { [weak self] result in
-            guard let self, self.requestID == token else { return }
+            guard let self, self.requestGate.isCurrent(token) else { return }
             self.isLoading = false
+            self.hasLoadedOnce = true
             switch result {
             case .success(let value):
-                self.records = value.0
-                self.totalCount = value.1
+                self.records = value.records
+                self.totalCount = value.totalCount
                 if !self.records.contains(where: { $0.id == self.selectedID }) {
                     self.selectedID = self.records.first?.id
                 }
@@ -225,19 +286,33 @@ final class AppState: ObservableObject {
             switch result {
             case .success(let record):
                 SoundService.record(isEnabled: self.preferences.recordSound)
-                if record.kind == .image { Task { _ = await self.loadThumbnail(for: record) } }
-                self.reload()
+                if self.isPanelVisible {
+                    if record.kind == .image { Task { _ = await self.loadThumbnail(for: record) } }
+                    self.reload()
+                } else {
+                    self.needsReload = true
+                }
             case .failure(let error): self.report(error)
             }
         }
     }
 
-    func pruneHistory() {
+    func pruneHistory(reloadOnlyIfRemoved: Bool = false) {
         let count = preferences.maxCount
         let days = preferences.maxAgeDays
         perform({ try $0.prune(maxCount: count, maxAgeDays: days) }) { [weak self] result in
-            if case .failure(let error) = result { self?.report(error) }
-            self?.reload()
+            guard let self else { return }
+            switch result {
+            case .success(let removed):
+                if !reloadOnlyIfRemoved || removed > 0 {
+                    if self.isPanelVisible { self.reload() }
+                    else { self.needsReload = true }
+                }
+            case .failure(let error):
+                self.report(error)
+                if self.isPanelVisible { self.reload() }
+                else { self.needsReload = true }
+            }
         }
     }
 
@@ -250,6 +325,9 @@ final class AppState: ObservableObject {
 
     func delete(_ record: ClipboardRecord) {
         pendingDeletion = nil
+        thumbnails.removeObject(forKey: record.id as NSUUID)
+        unrenderableThumbnails.remove(record.id)
+        inFlightThumbnails.removeValue(forKey: record.id)?.cancel()
         perform({ try $0.remove(id: record.id) }) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -283,18 +361,30 @@ final class AppState: ObservableObject {
     func loadThumbnail(for record: ClipboardRecord) async -> NSImage? {
         if let cached = cachedThumbnail(for: record) { return cached }
         guard record.kind == .image, !unrenderableThumbnails.contains(record.id), let store else { return nil }
-        let pixelBox = CGSize(width: PanelStyle.thumbnailSize.width * PanelStyle.thumbnailScale,
-                              height: PanelStyle.thumbnailSize.height * PanelStyle.thumbnailScale)
-        let rendered: CGImage?
-        do { rendered = try await thumbnailRenderer.render(record.id, from: store, fitting: pixelBox) }
-        catch { return nil }
+        let recordID = record.id
+        let task: Task<CGImage?, Never>
+        if let existing = inFlightThumbnails[recordID] {
+            task = existing
+        } else {
+            let pixelBox = CGSize(width: PanelStyle.thumbnailSize.width * PanelStyle.thumbnailScale,
+                                  height: PanelStyle.thumbnailSize.height * PanelStyle.thumbnailScale)
+            let renderer = thumbnailRenderer
+            let created = Task<CGImage?, Never> {
+                try? await renderer.render(recordID, from: store, fitting: pixelBox)
+            }
+            inFlightThumbnails[recordID] = created
+            task = created
+        }
+        let rendered = await task.value
+        inFlightThumbnails.removeValue(forKey: recordID)
+        if let cached = cachedThumbnail(for: record) { return cached }
         guard let rendered else {
-            unrenderableThumbnails.insert(record.id)
+            if !Task.isCancelled { unrenderableThumbnails.insert(recordID) }
             return nil
         }
         let image = NSImage(cgImage: rendered, size: NSSize(width: CGFloat(rendered.width) / PanelStyle.thumbnailScale,
                                                             height: CGFloat(rendered.height) / PanelStyle.thumbnailScale))
-        thumbnails.setObject(image, forKey: record.id as NSUUID, cost: rendered.bytesPerRow * rendered.height)
+        thumbnails.setObject(image, forKey: recordID as NSUUID, cost: rendered.bytesPerRow * rendered.height)
         return image
     }
 
@@ -306,7 +396,7 @@ final class AppState: ObservableObject {
     }
 
     func paste(_ record: ClipboardRecord, plainTextOnly: Bool = false, copyOnly: Bool = false) {
-        guard !isPasting, !isLoading else { return }
+        guard !isPasting else { return }
         isPasting = true
         let target = targetApplication
         perform({ try $0.payload(for: record.id) }) { [weak self] result in
@@ -333,11 +423,13 @@ final class AppState: ObservableObject {
                     self.isPasting = false
                     switch outcome {
                     case .pasted:
+                        self.hasAccessibilityPermission = true
                         self.needsAccessibility = false
                         self.status = nil
                         self.goBack()
                         SoundService.paste(isEnabled: self.preferences.pasteSound)
                     case .needsAccessibility:
+                        self.hasAccessibilityPermission = false
                         self.needsAccessibility = true
                         if self.promptedForAccessibility {
                             self.report(L10n.text("已复制。开启辅助功能权限后，可以自动粘贴。", "Copied. Enable Accessibility permission for automatic pasting."))
@@ -373,9 +465,10 @@ final class AppState: ObservableObject {
         accessibilityGrantWatch?.cancel()
         accessibilityGrantWatch = Task { [weak self] in
             for _ in 0..<Self.accessibilityGrantCheckLimit {
-                do { try await Task.sleep(for: Self.accessibilityGrantCheckInterval) } catch { return }
+                do { try await Task.sleep(for: Self.accessibilityGrantCheckInterval, tolerance: .milliseconds(250)) } catch { return }
                 guard let self else { return }
                 guard self.pasteService.hasAccessibilityPermission else { continue }
+                self.hasAccessibilityPermission = true
                 self.needsAccessibility = false
                 self.report(L10n.text("辅助功能已开启，点击记录即可自动粘贴。", "Accessibility enabled. Click an item to paste it."))
                 return
@@ -511,6 +604,43 @@ final class AppState: ObservableObject {
             let result = Result { try operation(store) }
             DispatchQueue.main.async { completion(result) }
         }
+    }
+
+    private func performIfCurrent<Value>(token: UUID,
+                                         _ operation: @escaping (ClipboardStore) throws -> Value,
+                                         completion: @escaping (Result<Value, Error>) -> Void) {
+        guard let store else {
+            isLoading = false
+            completion(.failure(ClipboardStoreError.unavailable))
+            return
+        }
+        let gate = requestGate
+        io.async {
+            guard gate.isCurrent(token) else { return }
+            let result = Result { try operation(store) }
+            guard gate.isCurrent(token) else { return }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+}
+
+private final class RequestGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = UUID()
+
+    func next() -> UUID {
+        let token = UUID()
+        lock.lock()
+        current = token
+        lock.unlock()
+        return token
+    }
+
+    func isCurrent(_ token: UUID) -> Bool {
+        lock.lock()
+        let matches = current == token
+        lock.unlock()
+        return matches
     }
 }
 

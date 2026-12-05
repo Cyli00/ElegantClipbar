@@ -113,7 +113,7 @@ struct PanelView: View {
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
                     .accessibilityLabel(L10n.text("搜索历史", "Search history"))
-                    .onChange(of: state.query) { _ in state.reload(resetLimit: true) }
+                    .onChange(of: state.query) { _ in state.scheduleSearchReload() }
                 if !state.query.isEmpty {
                     Button {
                         state.query = ""
@@ -159,7 +159,7 @@ struct PanelView: View {
                                        paste: { state.paste(record) },
                                        preview: { state.showPreview(record) },
                                        pin: { state.togglePin(record) })
-                                .disabled(state.isLoading || state.isPasting)
+                                .disabled(state.isPasting)
                                 .id(record.id)
                                 .contextMenu {
                                     Button(L10n.text("粘贴", "Paste")) { state.paste(record) }

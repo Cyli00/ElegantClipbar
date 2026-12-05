@@ -30,9 +30,9 @@ struct SettingsView: View {
                 }
 
                 section(L10n.text("自动粘贴", "Automatic paste")) {
-                    Label(state.pasteService.hasAccessibilityPermission ? L10n.text("辅助功能已授权", "Accessibility enabled") :
+                    Label(state.hasAccessibilityPermission ? L10n.text("辅助功能已授权", "Accessibility enabled") :
                             L10n.text("需要辅助功能权限", "Accessibility permission needed"),
-                          systemImage: state.pasteService.hasAccessibilityPermission ? "checkmark.circle" : "hand.raised")
+                          systemImage: state.hasAccessibilityPermission ? "checkmark.circle" : "hand.raised")
                     Button(L10n.text("打开辅助功能设置…", "Open Accessibility Settings…")) { state.requestAccessibility() }
                     caption(L10n.text("未授权时仍可复制，再按 ⌘V 粘贴。", "You can still copy and press ⌘V without permission."))
                 }
@@ -122,6 +122,7 @@ struct SettingsView: View {
         .onAppear {
             count = String(preferences.maxCount)
             days = String(preferences.maxAgeDays)
+            state.refreshAccessibilityStatus()
         }
     }
 
