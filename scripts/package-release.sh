@@ -13,7 +13,7 @@ mkdir -p "$STAGING_DIRECTORY/disk" "$STAGING_DIRECTORY/artifacts"
 ditto "$APP_PATH" "$STAGING_DIRECTORY/disk/ElegantClipbar.app"
 ln -s /Applications "$STAGING_DIRECTORY/disk/Applications"
 hdiutil create -volname "ElegantClipbar $VERSION" \
-  -srcfolder "$STAGING_DIRECTORY/disk" -fs HFS+ -format UDZO \
+  -srcfolder "$STAGING_DIRECTORY/disk" -fs HFS+ -format ULFO \
   "$STAGING_DIRECTORY/artifacts/$NAME.dmg"
 hdiutil verify "$STAGING_DIRECTORY/artifacts/$NAME.dmg"
 ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" \

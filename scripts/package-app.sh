@@ -34,6 +34,14 @@ fi
 
 cd "$ROOT"
 BUILD_ARGS=(--configuration "$CONFIGURATION" --product ElegantClipbar)
+if [[ "$CONFIGURATION" == release ]]; then
+  BUILD_ARGS+=(
+    -Xswiftc -Osize
+    -Xswiftc -whole-module-optimization
+    -Xswiftc -gnone
+    -Xlinker -dead_strip
+  )
+fi
 if [[ -n "${SWIFT_CACHE_DIRECTORY:-}" ]]; then
   mkdir -p "$SWIFT_CACHE_DIRECTORY"
   SWIFT_CACHE_DIRECTORY="$(cd "$SWIFT_CACHE_DIRECTORY" && pwd)"
@@ -82,6 +90,9 @@ if [[ "$UNIVERSAL" == true ]]; then
   lipo -create "${BINARIES[@]}" -output "$STAGED_APP/Contents/MacOS/ElegantClipbar"
 else
   cp "${BINARIES[0]}" "$STAGED_APP/Contents/MacOS/ElegantClipbar"
+fi
+if [[ "$CONFIGURATION" == release ]]; then
+  strip "$STAGED_APP/Contents/MacOS/ElegantClipbar"
 fi
 cp "$ROOT/Resources/Info.plist" "$STAGED_APP/Contents/Info.plist"
 cp "$ROOT/Resources/AppIcon.icns" "$STAGED_APP/Contents/Resources/AppIcon.icns"
