@@ -13,12 +13,12 @@ enum ClipboardStoreError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .database(let message): return "无法访问剪贴板历史：\(message)"
-        case .recordNotFound: return "这条剪贴板记录已不存在。"
-        case .invalidPayload: return "剪贴板内容无效。"
-        case .invalidBackup: return "备份文件无效或已损坏。"
-        case .unsupportedBackupVersion: return "此备份版本不受支持。"
-        case .invalidRetention: return "历史保留数量和天数不能为负数。"
+        case .database(let message): return L10n.text("无法访问剪贴板历史：\(message)", "Cannot access clipboard history: \(message)")
+        case .recordNotFound: return L10n.text("这条剪贴板记录已不存在。", "This clipboard entry no longer exists.")
+        case .invalidPayload: return L10n.text("剪贴板内容无效。", "Invalid clipboard content.")
+        case .invalidBackup: return L10n.text("备份文件无效或已损坏。", "The backup file is invalid or damaged.")
+        case .unsupportedBackupVersion: return L10n.text("此备份版本不受支持。", "This backup version is not supported.")
+        case .invalidRetention: return L10n.text("历史保留数量和天数不能为负数。", "Retention limits cannot be negative.")
         case .unavailable: return L10n.text("无法打开历史存储，请检查数据目录权限后重试。", "Cannot open history. Check folder permissions and retry.")
         }
     }
@@ -35,6 +35,7 @@ final class ClipboardStore: @unchecked Sendable {
     private static let applicationID: Int32 = 0x45434C42
     private static let schemaVersion: Int32 = 1
     private static let maximumEncodedPayloadBytes = ClipboardPayload.maximumByteCount * 3
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
 
     init(directory: URL) throws {
         encoder = PropertyListEncoder()
@@ -49,8 +50,11 @@ final class ClipboardStore: @unchecked Sendable {
         }
         do {
             sqlite3_busy_timeout(database, 5_000)
+            try execute("PRAGMA auto_vacuum = INCREMENTAL")
             try execute("PRAGMA journal_mode = WAL")
             try execute("PRAGMA synchronous = NORMAL")
+            try execute("PRAGMA temp_store = MEMORY")
+            try execute("PRAGMA cache_size = -2000")
             try execute("""
                 CREATE TABLE IF NOT EXISTS records (
                     id TEXT PRIMARY KEY NOT NULL,
@@ -84,7 +88,7 @@ final class ClipboardStore: @unchecked Sendable {
 
     func record(payload: ClipboardPayload, source: ClipboardSource?, at date: Date = Date()) throws -> ClipboardRecord {
         try synchronized {
-            try validate(payload)
+            let bytes = try validate(payload)
             guard date.timeIntervalSince1970.isFinite else { throw ClipboardStoreError.invalidPayload }
             let fingerprint = fingerprint(for: payload)
             return try transaction {
@@ -97,7 +101,7 @@ final class ClipboardStore: @unchecked Sendable {
                 }
                 let record = ClipboardRecord(
                     id: UUID(), kind: payload.kind, preview: preview(for: payload), source: source,
-                    createdAt: date, lastCopiedAt: date, isPinned: false, byteCount: byteCount(for: payload)
+                    createdAt: date, lastCopiedAt: date, isPinned: false, byteCount: bytes
                 )
                 try insert(record, payload: payload, fingerprint: fingerprint)
                 return record
@@ -107,28 +111,64 @@ final class ClipboardStore: @unchecked Sendable {
 
     func records(query: String = "", limit: Int = 100, offset: Int = 0) throws -> [ClipboardRecord] {
         try synchronized {
-            guard limit > 0 else { return [] }
-            let sql = "SELECT \(Self.metadataColumns) FROM records WHERE instr(search_text, ?) > 0 ORDER BY pinned DESC, copied_at DESC, created_at DESC, id ASC LIMIT ? OFFSET ?"
+            try fetchRecords(normalizedQuery: normalized(query), limit: limit, offset: offset)
+        }
+    }
+
+    func count(query: String = "") throws -> Int {
+        try synchronized {
+            try fetchCount(normalizedQuery: normalized(query))
+        }
+    }
+
+    func page(query: String = "", limit: Int = 100, offset: Int = 0) throws -> (records: [ClipboardRecord], totalCount: Int) {
+        try synchronized {
+            let search = normalized(query)
+            return (try fetchRecords(normalizedQuery: search, limit: limit, offset: offset),
+                    try fetchCount(normalizedQuery: search))
+        }
+    }
+
+    private func fetchRecords(normalizedQuery: String, limit: Int, offset: Int) throws -> [ClipboardRecord] {
+        guard limit > 0 else { return [] }
+        if normalizedQuery.isEmpty {
+            let sql = "SELECT \(Self.metadataColumns) FROM records ORDER BY pinned DESC, copied_at DESC, created_at DESC, id ASC LIMIT ? OFFSET ?"
             return try statement(sql) { statement in
-                try bind(normalized(query), at: 1, to: statement)
-                try bind(Int64(limit), at: 2, to: statement)
-                try bind(Int64(max(0, offset)), at: 3, to: statement)
+                try bind(Int64(limit), at: 1, to: statement)
+                try bind(Int64(max(0, offset)), at: 2, to: statement)
                 var result: [ClipboardRecord] = []
+                result.reserveCapacity(min(limit, 128))
                 while try step(statement) {
                     result.append(try metadata(from: statement))
                 }
                 return result
             }
         }
+        let sql = "SELECT \(Self.metadataColumns) FROM records WHERE instr(search_text, ?) > 0 ORDER BY pinned DESC, copied_at DESC, created_at DESC, id ASC LIMIT ? OFFSET ?"
+        return try statement(sql) { statement in
+            try bind(normalizedQuery, at: 1, to: statement)
+            try bind(Int64(limit), at: 2, to: statement)
+            try bind(Int64(max(0, offset)), at: 3, to: statement)
+            var result: [ClipboardRecord] = []
+            result.reserveCapacity(min(limit, 128))
+            while try step(statement) {
+                result.append(try metadata(from: statement))
+            }
+            return result
+        }
     }
 
-    func count(query: String = "") throws -> Int {
-        try synchronized {
-            try statement("SELECT count(*) FROM records WHERE instr(search_text, ?) > 0") { statement in
-                try bind(normalized(query), at: 1, to: statement)
+    private func fetchCount(normalizedQuery: String) throws -> Int {
+        if normalizedQuery.isEmpty {
+            return try statement("SELECT count(*) FROM records") { statement in
                 guard try step(statement) else { throw databaseError() }
                 return Int(sqlite3_column_int64(statement, 0))
             }
+        }
+        return try statement("SELECT count(*) FROM records WHERE instr(search_text, ?) > 0") { statement in
+            try bind(normalizedQuery, at: 1, to: statement)
+            guard try step(statement) else { throw databaseError() }
+            return Int(sqlite3_column_int64(statement, 0))
         }
     }
 
@@ -147,33 +187,44 @@ final class ClipboardStore: @unchecked Sendable {
         }
     }
 
-    func remove(id: UUID) throws {
+    @discardableResult
+    func remove(id: UUID) throws -> Bool {
         try synchronized {
-            try statement("DELETE FROM records WHERE id = ?") { statement in
+            let deleted = try statement("DELETE FROM records WHERE id = ?") { statement in
                 try bind(id.uuidString, at: 1, to: statement)
                 try step(statement)
+                return sqlite3_changes(database) > 0
             }
+            if deleted { try? execute("PRAGMA incremental_vacuum(32)") }
+            return deleted
         }
     }
 
-    func prune(maxCount: Int, maxAgeDays: Int, now: Date = Date()) throws {
+    @discardableResult
+    func prune(maxCount: Int, maxAgeDays: Int, now: Date = Date()) throws -> Int {
         try synchronized {
             guard maxCount >= 0, maxAgeDays >= 0, now.timeIntervalSince1970.isFinite else {
                 throw ClipboardStoreError.invalidRetention
             }
-            try transaction {
+            let removed = try transaction {
+                var totalRemoved = 0
                 if maxAgeDays > 0 {
                     let cutoff = now.addingTimeInterval(-Double(maxAgeDays) * 86_400)
                     try statement("DELETE FROM records WHERE pinned = 0 AND copied_at < ?") { statement in
                         try bind(cutoff.timeIntervalSince1970, at: 1, to: statement)
                         try step(statement)
+                        totalRemoved += Int(sqlite3_changes(database))
                     }
                 }
                 try statement("DELETE FROM records WHERE id IN (SELECT id FROM records WHERE pinned = 0 ORDER BY copied_at DESC, created_at DESC, id ASC LIMIT -1 OFFSET ?)") { statement in
                     try bind(Int64(maxCount), at: 1, to: statement)
                     try step(statement)
+                    totalRemoved += Int(sqlite3_changes(database))
                 }
+                return totalRemoved
             }
+            if removed > 0 { try? execute("PRAGMA incremental_vacuum(64)") }
+            return removed
         }
     }
 
@@ -252,10 +303,11 @@ final class ClipboardStore: @unchecked Sendable {
                         }
                         let record: ClipboardRecord
                         let payload: ClipboardPayload
+                        let payloadBytes: Int
                         do {
                             record = try metadata(from: statement)
                             payload = try decoder.decode(ClipboardPayload.self, from: blob(statement, column: 9))
-                            try validate(payload)
+                            payloadBytes = try validate(payload)
                         } catch {
                             throw ClipboardStoreError.invalidBackup
                         }
@@ -263,7 +315,7 @@ final class ClipboardStore: @unchecked Sendable {
                         guard ids.insert(record.id).inserted,
                               fingerprints.insert(identity).inserted,
                               record.kind == payload.kind,
-                              record.byteCount == byteCount(for: payload),
+                              record.byteCount == payloadBytes,
                               record.preview == preview(for: payload),
                               record.createdAt.timeIntervalSince1970.isFinite,
                               record.lastCopiedAt.timeIntervalSince1970.isFinite,
@@ -416,7 +468,8 @@ final class ClipboardStore: @unchecked Sendable {
         )
     }
 
-    private func validate(_ payload: ClipboardPayload) throws {
+    @discardableResult
+    private func validate(_ payload: ClipboardPayload) throws -> Int {
         guard !payload.items.isEmpty,
               payload.items.allSatisfy({ !$0.representations.isEmpty && $0.representations.keys.allSatisfy({ !$0.isEmpty }) }) else {
             throw ClipboardStoreError.invalidPayload
@@ -437,30 +490,42 @@ final class ClipboardStore: @unchecked Sendable {
             }
         }
         if payload.kind == .file, !containsFile { throw ClipboardStoreError.invalidPayload }
+        return bytes
     }
 
     private func fingerprint(for payload: ClipboardPayload) -> String {
         var hash = SHA256()
+        func appendLength(_ count: Int) {
+            var length = UInt64(count).bigEndian
+            withUnsafeBytes(of: &length) { hash.update(bufferPointer: $0) }
+        }
         func appendLengthPrefixed(_ data: Data) {
-            var length = UInt64(data.count).bigEndian
-            withUnsafeBytes(of: &length) { hash.update(data: Data($0)) }
+            appendLength(data.count)
             hash.update(data: data)
         }
-        var itemCount = UInt64(payload.items.count).bigEndian
-        withUnsafeBytes(of: &itemCount) { hash.update(data: Data($0)) }
+        func appendLengthPrefixed(_ string: String) {
+            var copy = string
+            copy.withUTF8 { buffer in
+                appendLength(buffer.count)
+                hash.update(bufferPointer: UnsafeRawBufferPointer(buffer))
+            }
+        }
+        appendLength(payload.items.count)
         for item in payload.items {
-            var typeCount = UInt64(item.representations.count).bigEndian
-            withUnsafeBytes(of: &typeCount) { hash.update(data: Data($0)) }
+            appendLength(item.representations.count)
             for type in item.representations.keys.sorted() {
-                appendLengthPrefixed(Data(type.utf8))
+                appendLengthPrefixed(type)
                 appendLengthPrefixed(item.representations[type]!)
             }
         }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    private func byteCount(for payload: ClipboardPayload) -> Int {
-        payload.items.reduce(0) { total, item in total + item.representations.values.reduce(0) { $0 + $1.count } }
+        let digest = hash.finalize()
+        var hex = [UInt8]()
+        hex.reserveCapacity(64)
+        for byte in digest {
+            hex.append(Self.hexDigits[Int(byte >> 4)])
+            hex.append(Self.hexDigits[Int(byte & 0x0F)])
+        }
+        return String(decoding: hex, as: UTF8.self)
     }
 
     private func preview(for payload: ClipboardPayload) -> String {
