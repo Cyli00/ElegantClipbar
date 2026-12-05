@@ -1,10 +1,43 @@
-# ElegantClipbar
+<p align="center">
+  <img src="docs/images/hero-zh.webp" alt="ElegantClipbar：优雅的 macOS 菜单栏剪贴板">
+</p>
 
-[English](README_EN.md) | 中文
+<p align="center">
+  <a href="https://github.com/Cyli00/ElegantClipbar/releases/latest"><img src="https://img.shields.io/github/v/release/Cyli00/ElegantClipbar?style=flat-square&color=6366f1" alt="Release"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B-1e1b4b?style=flat-square&logo=apple" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Swift-6-ec4899?style=flat-square&logo=swift&logoColor=white" alt="Swift 6">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-a855f7?style=flat-square" alt="MIT License"></a>
+</p>
 
-macOS 菜单栏剪贴板工具。界面参照 ClashBar，外观跟随系统明暗模式，数据只保存在本机，除检查更新外不联网。使用 Swift、SwiftUI 和少量 AppKit，无第三方依赖；支持 macOS 13 及以上的 Apple Silicon 和 Intel Mac。
+<p align="center">
+  <a href="README_EN.md">English</a> | 中文
+</p>
+
+<p align="center">
+  <b>复制过的东西，⌥⌘V 一下就回来。</b><br>
+  住在菜单栏里的原生剪贴板历史：轻量、安静、只存在你的 Mac 上。
+</p>
+
+<p align="center">
+  <a href="https://github.com/Cyli00/ElegantClipbar/releases/latest"><b>⬇︎ 下载最新版本</b></a>
+</p>
+
+## 亮点
+
+- ⌨️ **随叫随到**：**⌥⌘V** 或点击菜单栏图标唤醒；↑↓ 选择，回车直接粘贴回原应用，⌥ 回车粘贴纯文本。
+- 🗂 **什么都能记**：文本、链接、HTML/RTF 富文本、图片和文件；图片在列表中直接显示缩略图。
+- 🔍 **快速找回**：全文与文件路径搜索，忽略大小写和变音符号；常用内容一键置顶，永不被清理。
+- 🔒 **隐私优先**：历史只保存在本机，除检查更新外不联网；密码管理器标记为隐藏或临时的内容自动跳过，还可排除指定应用。
+- 🎨 **原生质感**：Swift + SwiftUI，无第三方依赖；明暗模式、语言和强调色都跟随系统。
+- 💻 **通用安装包**：支持 macOS 13 及以上的 Apple Silicon 和 Intel Mac，DMG 与免安装 ZIP 任选。
+
+<p align="center">
+  <img src="docs/images/features-zh.webp" alt="跟随系统明暗、搜索、预览和设置界面">
+</p>
 
 ## 使用
+
+界面参照 ClashBar：面板挂在菜单栏图标下方，历史、预览和设置共用一个面板，不占 Dock。
 
 - 按 **⌥⌘V** 或点击菜单栏图标打开历史。菜单栏图标填充表示正在记录，空心表示已暂停，可在面板中切换。
 - 支持文本、链接、HTML/RTF 富文本、图片和文件，可搜索、预览和置顶；图片在列表中直接显示缩略图。
@@ -21,7 +54,7 @@ macOS 菜单栏剪贴板工具。界面参照 ClashBar，外观跟随系统明�
 
 ## 安装
 
-Release 提供 Apple Silicon + Intel 通用包，均附 SHA-256 校验文件：
+[Release](https://github.com/Cyli00/ElegantClipbar/releases/latest) 提供 Apple Silicon + Intel 通用包，均附 SHA-256 校验文件：
 
 - **DMG**：将 `ElegantClipbar.app` 拖入「应用程序」。
 - **Portable ZIP**：解压后直接运行。
@@ -44,5 +77,7 @@ Release 提供 Apple Silicon + Intel 通用包，均附 SHA-256 校验文件：
 版本号取自 `Resources/Info.plist`，可用 `APP_VERSION=x.y.z BUILD_NUMBER=n` 覆盖。重复打包时，旧产物会移到系统临时目录并输出路径。
 
 推送与 `Info.plist` 版本一致的 `vX.Y.Z` 标签会触发 `Build macOS release`：测试、打包、校验签名并发布 GitHub Release。
+
+想先看看效果而不碰现有历史，可以运行 `build/ElegantClipbar.app/Contents/MacOS/ElegantClipbar --demo`（加 `--demo-dark` 强制暗色）：使用独立的临时数据目录，不记录剪贴板，也不会自动检查或安装更新。
 
 [MIT License](LICENSE)

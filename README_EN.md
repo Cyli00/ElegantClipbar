@@ -1,10 +1,43 @@
-# ElegantClipbar
+<p align="center">
+  <img src="docs/images/hero-en.webp" alt="ElegantClipbar: the elegant macOS menu-bar clipboard">
+</p>
 
-English | [中文](README.md)
+<p align="center">
+  <a href="https://github.com/Cyli00/ElegantClipbar/releases/latest"><img src="https://img.shields.io/github/v/release/Cyli00/ElegantClipbar?style=flat-square&color=6366f1" alt="Release"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B-1e1b4b?style=flat-square&logo=apple" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Swift-6-ec4899?style=flat-square&logo=swift&logoColor=white" alt="Swift 6">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-a855f7?style=flat-square" alt="MIT License"></a>
+</p>
 
-A menu-bar clipboard manager for macOS. The interface follows ClashBar, the appearance follows the system light/dark mode, and data stays on your Mac; the only network access is the update check. Built with Swift, SwiftUI, and a little AppKit, with no third-party dependencies. Runs on macOS 13 or later on Apple Silicon and Intel.
+<p align="center">
+  English | <a href="README.md">中文</a>
+</p>
+
+<p align="center">
+  <b>Everything you copied, one ⌥⌘V away.</b><br>
+  A native clipboard history that lives in your menu bar: light, quiet, and kept on your Mac.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Cyli00/ElegantClipbar/releases/latest"><b>⬇︎ Download the latest release</b></a>
+</p>
+
+## Highlights
+
+- ⌨️ **Always at hand**: Press **⌥⌘V** or click the menu bar icon; ↑↓ to select, Return to paste back into the previous app, Option+Return for plain text.
+- 🗂 **Captures it all**: Text, links, HTML/RTF rich text, images, and files, with image thumbnails right in the list.
+- 🔍 **Find it fast**: Search full text and file paths, ignoring case and diacritics; pin what you reuse so it is never cleaned up.
+- 🔒 **Private by default**: History stays on your Mac and the only network access is the update check; content that password managers mark as concealed or transient is skipped, and you can exclude any app.
+- 🎨 **Truly native**: Swift + SwiftUI with no third-party dependencies; appearance, language, and accent color follow the system.
+- 💻 **Universal build**: macOS 13 or later on Apple Silicon and Intel, as a DMG or a portable ZIP.
+
+<p align="center">
+  <img src="docs/images/features-en.webp" alt="Dark mode, search, preview, and settings">
+</p>
 
 ## Usage
+
+The interface follows ClashBar: the panel hangs below the menu bar icon, history, preview, and settings share one panel, and there is no Dock icon.
 
 - Press **⌥⌘V** or click the menu bar icon to open history. A filled menu bar icon means capturing; an outlined one means paused. Toggle it from the panel.
 - Supports text, links, HTML/RTF rich text, images, and files, with search, preview, and pinning. Images show a thumbnail right in the list.
@@ -21,7 +54,7 @@ The native version starts with empty history and imports native backups only. Tr
 
 ## Installation
 
-Releases provide universal Apple Silicon + Intel packages, each with a SHA-256 checksum:
+[Releases](https://github.com/Cyli00/ElegantClipbar/releases/latest) provide universal Apple Silicon + Intel packages, each with a SHA-256 checksum:
 
 - **DMG**: Drag `ElegantClipbar.app` into Applications.
 - **Portable ZIP**: Extract and run it directly.
@@ -44,5 +77,7 @@ Requires Xcode or the Command Line Tools with Swift 6.0 or later.
 The version comes from `Resources/Info.plist`; override with `APP_VERSION=x.y.z BUILD_NUMBER=n`. Repeated packaging moves previous outputs to the system temporary directory and prints their path.
 
 Pushing a `vX.Y.Z` tag that matches `Info.plist` triggers `Build macOS release`: test, package, verify signatures, and publish a GitHub Release.
+
+To try it without touching your history, run `build/ElegantClipbar.app/Contents/MacOS/ElegantClipbar --demo` (add `--demo-dark` to force dark mode). It uses a separate temporary data directory, does not capture the clipboard, and never checks for or installs updates automatically.
 
 [MIT License](LICENSE)
