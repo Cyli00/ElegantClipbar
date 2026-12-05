@@ -13,16 +13,39 @@ final class ClipboardMonitor {
     var excludedBundleIdentifiers: Set<String> = []
     var isPaused = false {
         didSet {
-            if oldValue && !isPaused { ignoreCurrentChange() }
+            guard oldValue != isPaused else { return }
+            if isPaused {
+                suspendTimer()
+            } else {
+                ignoreCurrentChange()
+                if isRunning && !isSystemAsleep {
+                    resetPollingCadence()
+                }
+            }
         }
     }
+
+    private static let activeInterval: TimeInterval = 0.5
+    private static let activeTolerance: TimeInterval = 0.15
+    private static let idleInterval: TimeInterval = 1.0
+    private static let idleTolerance: TimeInterval = 0.3
+    private static let deepIdleInterval: TimeInterval = 2.0
+    private static let deepIdleTolerance: TimeInterval = 0.6
+
+    private static let scriptStyleRegex = try! NSRegularExpression(pattern: "<(script|style)\\b[^>]*>.*?</\\1\\s*>", options: [.caseInsensitive, .dotMatchesLineSeparators])
+    private static let blockBreakRegex = try! NSRegularExpression(pattern: "<(?:br\\s*/?|/p|/div|/li|/tr|/h[1-6])\\s*>", options: [.caseInsensitive])
+    private static let htmlTagRegex = try! NSRegularExpression(pattern: "<[^>]+>")
 
     private let pasteboard: NSPasteboard
     private let onCapture: (ClipboardPayload, ClipboardSource?) -> Void
     private let sourceProvider: () -> ClipboardSource?
     private var lastChangeCount: Int
     private var timer: Timer?
-    private var workspaceObserver: NSObjectProtocol?
+    private var currentInterval: TimeInterval = 0
+    private var lastActivityTime: ContinuousClock.Instant = .now
+    private var isRunning = false
+    private var isSystemAsleep = false
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     init(
         pasteboard: NSPasteboard = .general,
@@ -39,33 +62,106 @@ final class ClipboardMonitor {
     }
 
     func start() {
-        guard timer == nil else { return }
+        guard !isRunning else { return }
+        isRunning = true
         lastChangeCount = pasteboard.changeCount
-        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            let source = ClipboardSource(name: app.localizedName ?? "", bundleIdentifier: app.bundleIdentifier)
-            MainActor.assumeIsolated { self?.poll(departingSource: source) }
+        let center = NSWorkspace.shared.notificationCenter
+        var observers: [NSObjectProtocol] = [
+            center.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
+                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+                let source = ClipboardSource(name: app.localizedName ?? "", bundleIdentifier: app.bundleIdentifier)
+                MainActor.assumeIsolated {
+                    self?.noteActivity()
+                    self?.poll(departingSource: source)
+                }
+            }
+        ]
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setSystemAsleep(true) }
+            })
         }
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.poll() }
+        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setSystemAsleep(false) }
+            })
         }
-        timer.tolerance = 0.1
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        workspaceObservers = observers
+        if !isPaused && !isSystemAsleep {
+            resetPollingCadence()
+        }
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
-        if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
-        workspaceObserver = nil
+        isRunning = false
+        suspendTimer()
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers { center.removeObserver(observer) }
+        workspaceObservers.removeAll()
     }
 
     deinit {
         timer?.invalidate()
-        if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers { center.removeObserver(observer) }
+    }
+
+    private func setSystemAsleep(_ asleep: Bool) {
+        guard isSystemAsleep != asleep else { return }
+        isSystemAsleep = asleep
+        if asleep {
+            suspendTimer()
+        } else if isRunning && !isPaused {
+            resetPollingCadence()
+            poll()
+        }
+    }
+
+    private func noteActivity() {
+        lastActivityTime = .now
+        if isRunning && !isPaused && !isSystemAsleep && currentInterval != Self.activeInterval {
+            scheduleTimer(interval: Self.activeInterval, tolerance: Self.activeTolerance)
+        }
+    }
+
+    private func resetPollingCadence() {
+        lastActivityTime = .now
+        scheduleTimer(interval: Self.activeInterval, tolerance: Self.activeTolerance)
+    }
+
+    private func updatePollingCadenceIfNeeded() {
+        guard isRunning, !isPaused, !isSystemAsleep else { return }
+        let idle = lastActivityTime.duration(to: .now)
+        if idle >= .seconds(60) {
+            if currentInterval != Self.deepIdleInterval {
+                scheduleTimer(interval: Self.deepIdleInterval, tolerance: Self.deepIdleTolerance)
+            }
+        } else if idle >= .seconds(10) {
+            if currentInterval != Self.idleInterval {
+                scheduleTimer(interval: Self.idleInterval, tolerance: Self.idleTolerance)
+            }
+        }
+    }
+
+    private func scheduleTimer(interval: TimeInterval, tolerance: TimeInterval) {
+        timer?.invalidate()
+        currentInterval = interval
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.poll()
+                self.updatePollingCadenceIfNeeded()
+            }
+        }
+        timer.tolerance = tolerance
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func suspendTimer() {
+        timer?.invalidate()
+        timer = nil
+        currentInterval = 0
     }
 
     func ignoreCurrentChange() {
@@ -80,25 +176,40 @@ final class ClipboardMonitor {
         let changeCount = pasteboard.changeCount
         guard changeCount != lastChangeCount else { return }
         lastChangeCount = changeCount
+        noteActivity()
         guard !isPaused else { return }
         let source = departingSource ?? sourceProvider()
         if let identifier = source?.bundleIdentifier, excludedBundleIdentifiers.contains(identifier) { return }
         guard let rawItems = pasteboard.pasteboardItems, !rawItems.isEmpty else { return }
-        let allTypes = Set((pasteboard.types ?? []) + rawItems.flatMap(\.types))
-        guard !allTypes.contains(where: Self.isPrivateType) else { return }
+        if let boardTypes = pasteboard.types, boardTypes.contains(where: Self.isPrivateType) { return }
+        for rawItem in rawItems where rawItem.types.contains(where: Self.isPrivateType) { return }
 
         var byteCount = 0
         var items: [ClipboardPayloadItem] = []
+        items.reserveCapacity(rawItems.count)
         var searchText: [String] = []
         var capturedTypes: Set<NSPasteboard.PasteboardType> = []
         for rawItem in rawItems {
             var representations: [String: Data] = [:]
+            var hasDeferredTIFF = false
             for type in rawItem.types where Self.supportedTypes.contains(type) {
+                if type == .tiff {
+                    hasDeferredTIFF = true
+                    continue
+                }
                 guard let data = rawItem.data(forType: type) else { continue }
                 guard data.count <= Self.maximumCaptureBytes - byteCount else { return }
                 byteCount += data.count
                 representations[type.rawValue] = data
                 capturedTypes.insert(type)
+            }
+            // Skip redundant uncompressed TIFF when PNG is already captured for the same item.
+            if hasDeferredTIFF, representations[NSPasteboard.PasteboardType.png.rawValue] == nil,
+               let data = rawItem.data(forType: .tiff) {
+                guard data.count <= Self.maximumCaptureBytes - byteCount else { return }
+                byteCount += data.count
+                representations[NSPasteboard.PasteboardType.tiff.rawValue] = data
+                capturedTypes.insert(.tiff)
             }
             guard !representations.isEmpty else { continue }
             items.append(ClipboardPayloadItem(representations: representations))
@@ -106,23 +217,24 @@ final class ClipboardMonitor {
         }
         // Lazy pasteboard providers can replace the contents while supplying data.
         guard !items.isEmpty, byteCount > 0, pasteboard.changeCount == changeCount else { return }
+        let joinedText = searchText.joined(separator: "\n")
         let kind: ClipboardKind
         if capturedTypes.contains(.fileURL) { kind = .file }
         else if capturedTypes.contains(.png) || capturedTypes.contains(.tiff) { kind = .image }
         else if capturedTypes.contains(.html) || capturedTypes.contains(.rtf) { kind = .richText }
-        else if capturedTypes.contains(.URL) || Self.isWebURL(searchText.joined(separator: "\n")) { kind = .link }
+        else if capturedTypes.contains(.URL) || Self.isWebURL(joinedText) { kind = .link }
         else { kind = .text }
-        onCapture(ClipboardPayload(items: items, plainText: searchText.joined(separator: "\n"), kind: kind), source)
+        onCapture(ClipboardPayload(items: items, plainText: joinedText, kind: kind), source)
     }
 
     private static func isPrivateType(_ type: NSPasteboard.PasteboardType) -> Bool {
-        let name = type.rawValue.lowercased()
-        return name == "org.nspasteboard.concealedtype"
-            || name == "org.nspasteboard.transienttype"
-            || name == "org.nspasteboard.autogeneratedtype"
-            || name == "de.petermaurer.transientpasteboardtype"
-            || name.hasPrefix("com.agilebits.onepassword")
-            || name.hasPrefix("com.1password.")
+        let name = type.rawValue
+        return name.caseInsensitiveCompare("org.nspasteboard.concealedtype") == .orderedSame
+            || name.caseInsensitiveCompare("org.nspasteboard.transienttype") == .orderedSame
+            || name.caseInsensitiveCompare("org.nspasteboard.autogeneratedtype") == .orderedSame
+            || name.caseInsensitiveCompare("de.petermaurer.transientpasteboardtype") == .orderedSame
+            || name.range(of: "com.agilebits.onepassword", options: [.caseInsensitive, .anchored]) != nil
+            || name.range(of: "com.1password.", options: [.caseInsensitive, .anchored]) != nil
     }
 
     private static func searchableText(_ representations: [String: Data]) -> String? {
@@ -140,10 +252,12 @@ final class ClipboardMonitor {
         if let data = representations[NSPasteboard.PasteboardType.html.rawValue],
            let html = String(data: data, encoding: .utf8) {
             // NSAttributedString(html:) can fetch remote resources and block the main thread.
-            return html
-                .replacingOccurrences(of: "(?is)<(script|style)\\b[^>]*>.*?</\\1\\s*>", with: " ", options: .regularExpression)
-                .replacingOccurrences(of: "(?i)<(?:br\\s*/?|/p|/div|/li|/tr|/h[1-6])\\s*>", with: "\n", options: .regularExpression)
-                .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            let mutable = NSMutableString(string: html)
+            let range = { NSRange(location: 0, length: mutable.length) }
+            scriptStyleRegex.replaceMatches(in: mutable, range: range(), withTemplate: " ")
+            blockBreakRegex.replaceMatches(in: mutable, range: range(), withTemplate: "\n")
+            htmlTagRegex.replaceMatches(in: mutable, range: range(), withTemplate: "")
+            return (mutable as String)
                 .replacingOccurrences(of: "&nbsp;", with: " ")
                 .replacingOccurrences(of: "&lt;", with: "<")
                 .replacingOccurrences(of: "&gt;", with: ">")
