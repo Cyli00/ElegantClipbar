@@ -66,6 +66,39 @@ struct ImageThumbnailTests {
         #expect(thumbnail.size.width <= PanelStyle.thumbnailSize.width)
         #expect(state.cachedThumbnail(for: image) === thumbnail)
         #expect(await state.loadThumbnail(for: text) == nil)
+        state.delete(image)
+        #expect(state.cachedThumbnail(for: image) == nil)
         state.stop()
+    }
+
+    @Test @MainActor func testHiddenPanelDefersReloadUntilShown() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ElegantClipbarTests-\(UUID().uuidString)")
+        let suite = "app.elegantclipbar.tests.\(UUID().uuidString)"
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        let state = AppState(directory: directory, isDemo: true, preferences: Preferences(defaults: try #require(UserDefaults(suiteName: suite))))
+        defer { state.stop() }
+        for _ in 0..<200 where state.isLoading { try await Task.sleep(for: .milliseconds(10)) }
+        state.setPanelVisible(false)
+
+        state.capture(ClipboardPayload(items: [ClipboardPayloadItem(representations: ["public.utf8-plain-text": Data("background".utf8)])],
+                                       plainText: "background", kind: .text), source: nil)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(state.records.isEmpty)
+
+        state.setPanelVisible(true)
+        for _ in 0..<200 where state.records.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(state.records.count == 1)
+    }
+
+    @Test @MainActor func testBrandAndStatusIconsLoadAndDeriveFilledVariant() throws {
+        let brand = try #require(BrandIcon.image)
+        #expect(brand.size.width > 0 && brand.size.height > 0)
+        let paused = try #require(BrandIcon.statusImage(isPaused: true))
+        let recording = try #require(BrandIcon.statusImage(isPaused: false))
+        #expect(paused.isTemplate && recording.isTemplate)
+        #expect(paused !== recording)
     }
 }

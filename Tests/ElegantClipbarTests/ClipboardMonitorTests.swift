@@ -288,6 +288,27 @@ struct ClipboardMonitorTests {
     }
 
     @Test
+    func testRedundantTIFFIsSkippedWhenPNGIsPresent() async {
+        await MainActor.run {
+            withPasteboard { board in
+                var captured: [ClipboardPayload] = []
+                let monitor = ClipboardMonitor(pasteboard: board) { payload, _ in captured.append(payload) }
+                let png = Data([137, 80, 78, 71, 1, 2, 3])
+                let tiff = Data([73, 73, 42, 0, 9, 9, 9, 9])
+                put([[.tiff: tiff, .png: png]], on: board)
+                monitor.poll()
+                put([[.tiff: tiff]], on: board)
+                monitor.poll()
+
+                #expect(captured.count == 2)
+                #expect(captured[0].items[0].representations[NSPasteboard.PasteboardType.png.rawValue] == png)
+                #expect(captured[0].items[0].representations[NSPasteboard.PasteboardType.tiff.rawValue] == nil)
+                #expect(captured[1].items[0].representations[NSPasteboard.PasteboardType.tiff.rawValue] == tiff)
+            }
+        }
+    }
+
+    @Test
     func testPlainTextWriteDropsFormatting() async throws {
         try await MainActor.run {
             try withPasteboard { board in

@@ -86,6 +86,22 @@ final class ClipboardStoreTests {
         #expect(throws: (any Error).self) { try store.payload(for: older.id) }
         try store.prune(maxCount: 0, maxAgeDays: 0, now: epoch)
         #expect(try store.records().map(\.id) == [pinned.id])
+        #expect(try store.prune(maxCount: 0, maxAgeDays: 0, now: epoch) == 0)
+    }
+
+    @Test func testPageFastPathMatchesRecordsAndCount() throws {
+        let store = try ClipboardStore(directory: directory)
+        _ = try store.record(payload: text("alpha"), source: nil, at: epoch)
+        _ = try store.record(payload: text("beta"), source: nil, at: epoch.addingTimeInterval(1))
+        _ = try store.record(payload: text("gamma alpha"), source: nil, at: epoch.addingTimeInterval(2))
+
+        let all = try store.page(query: "", limit: 2)
+        #expect(all.totalCount == 3)
+        #expect(all.records.count == 2)
+
+        let filtered = try store.page(query: "ALPHA", limit: 10)
+        #expect(filtered.totalCount == 2)
+        #expect(filtered.records.count == 2)
     }
 
     @Test func testSearchIsUnicodeAwareLiteralAndSearchesBeyondPreview() throws {
